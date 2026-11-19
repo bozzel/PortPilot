@@ -1156,7 +1156,7 @@ function newPlan(name, setupId, fromLayout) {
 }
 function normalizePlan(p) {
   p.settings = Object.assign(clone(DEFAULT_PLAN_SETTINGS), p.settings || {});
-  p.notes = p.notes || {}; p.segs = p.segs || []; p.fixedW = p.fixedW || {}; p.portBright = p.portBright || {};
+  p.notes = p.notes || {}; p.segs = p.segs || []; p.fixedW = p.fixedW || {}; p.portBright = p.portBright || {}; p.portGamma = p.portGamma || {};
   if (!S.setups[p.setupId]) p.setupId = Object.keys(S.setups)[0];
   const su = S.setups[p.setupId];
   if (su) for (const s of p.segs) { const b = s.box && boxById(su, s.box); if (s.box && (!b || s.port < 1 || s.port > b.pixelPorts)) { s.box = null; s.port = null; } }
@@ -1189,9 +1189,14 @@ function propPower(su, pr) {
 const profLabel = (su, pw) => pw.inc ? (pw.prof === "fixed" ? tr("vast vermogen, W onbekend", "fixed power, wattage unknown") : (language === "en" ? `floodlight? ${pw.fixed} W, unconfirmed` : `flood? ${pw.fixed} W, niet bevestigd`)) : pw.fixed !== undefined ? `${tr("vast", "fixed")} ${pw.fixed} W` : `${pw.type.name} (${pw.type.mA} mA, ${pw.type.volt} V)${pw.prof === "default" ? ", standaard" : ""}${pw.est ? ", schatting" : ""}`;
 function segVolt(p, s) { const su = setupOf(p), pr = propOf(s.prop); return su ? (pr ? propPower(su, pr).volt : su.volt) : 12; }
 function segAmp(p, s) { return segWatt(p, s) / (segVolt(p, s) || 12); }   // I = P / U, met de spanning van de pixels van die prop
+const PORT_GAMMAS = [2, 2.3, 2.5, 2.8, 3];
+function portOutput(p, box, port) {
+  const gamma = p.portGamma?.[box + ":" + port];
+  return (portBright(p, box, port) / 100) ** (PORT_GAMMAS.includes(gamma) ? gamma : 1);
+}
 function segWatt(p, s) {
   const su = setupOf(p), pr = propOf(s.prop); if (!su) return 0;
-  const b = (s.box ? portBright(p, s.box, s.port) : p.settings.bright) / 100;
+  const b = s.box ? portOutput(p, s.box, s.port) : p.settings.bright / 100;
   if (!pr) return s.count * WPX(su) * b;                    // prop niet in de huidige layout: rekenen met het standaard pixeltype
   const pw = propPower(su, pr);
   if (pw.fixed !== undefined) return pw.fixed * s.count / pr.px * b;   // vast maximum x helderheid van de poort
@@ -1673,7 +1678,9 @@ function renderPlan() {
       <div class="num" title="${esc(portName(su, b.id, i))}">${vlabel(su, b.id, i)}</div>
       <div class="body"><div class="chips">${P.segs.map(s => chip(p, s, true)).join("") || `<span class="hint">${tr("leeg", "empty")}</span>`}</div>${P.n ? `<div class="meter">${ICON_PX}${barHtml(p, P.n, P.poolN)}</div><div class="meter">${ICON_W}${wattBarHtml(su, b, P.w, P.a)}</div>` : ""}${msg}</div>
       <div class="load">${P.n ? `<div class="px">${P.n} px</div><div class="muted"${P.est || P.inc ? ` title="${P.inc ? tr("onvolledig: een apparaat is nog niet bevestigd", "incomplete: a device has not been confirmed") : tr("schatting: stroom per pixel nog niet gecontroleerd", "estimated: current per pixel has not been verified")}"` : ""}>${P.est || P.inc ? "≈ " : ""}${fmt(P.w, 1)} W · ${fmt(P.a, 2)} A${P.volts.length === 1 && P.volts[0] !== su.volt ? ` · ${P.volts[0]} V` : ""}</div>` : ""}
-        <label class="pbr" title="${tr("Helderheid van deze poort (leeg = standaard", "Port brightness (blank uses the default")} ${st.bright} %)"><input type="text" inputmode="decimal" data-live id="pb_${b.id}_${i}" data-pb="${b.id}:${i}" value="${p.portBright[b.id + ":" + i] ?? ""}" placeholder="${st.bright}">%</label></div></div>`;
+        <label class="pbr" title="${tr("Helderheid van deze poort (leeg = standaard", "Port brightness (blank uses the default")} ${st.bright} %)"><input type="text" inputmode="decimal" data-live id="pb_${b.id}_${i}" data-pb="${b.id}:${i}" value="${p.portBright[b.id + ":" + i] ?? ""}" placeholder="${st.bright}">%</label>
+        <select aria-label="${tr("Gamma voor stroomschatting", "Gamma for current estimate")}" title="${tr("Schatting: helderheid vóór gamma. Dit wijzigt je controller niet.", "Estimate assumes brightness is applied before gamma. This does not change your controller.")}" data-port-gamma="${esc(b.id)}:${i}">
+          <option value="">${tr("Gamma uit", "Gamma off")}</option>${PORT_GAMMAS.map(gamma => `<option value="${gamma}"${p.portGamma?.[b.id + ":" + i] === gamma ? " selected" : ""}>${gamma.toFixed(1)}</option>`).join("")}</select></div></div>`;
   };
   const boxHtml = b => {
     const bp = A.ports.filter(x => x.box === b.id), bpsus = A.psus.filter(ps => ps.box === b.id);
@@ -1699,7 +1706,7 @@ function renderPlan() {
         <label class="field" for="pf_${pi}">${tr("Pixeltype", "Pixel type")}<select id="pf_${pi}" data-act="profile" data-prop="${esc(pr.name)}">${typeOptions(su, pw.prof, !pw.prof ? (language === "en" ? `Unconfirmed (suggested fixed draw: ${pr.wFixed} W)` : `Nog niet bevestigd (voorstel: vast ${pr.wFixed} W)`) : "")}</select></label>
         ${pw.prof === "fixed" ? `<label class="field" for="fw_${pi}">${tr("Vast vermogen bij 100 % (W, van het typeplaatje of de datasheet)", "Fixed power at 100% (watts, from the label or datasheet)")}<input type="text" inputmode="decimal" data-live id="fw_${pi}" data-act="fixedw" data-prop="${esc(pr.name)}" value="${esc((su.propWatt || {})[pr.name] ?? "")}"></label>` : ""}
         <div class="hint">${(() => { const w100 = pw.fixed !== undefined ? pw.fixed : pr.px * pw.wpx, on = parts.find(s => s.box), br = on ? portBright(p, on.box, on.port) : st.bright;
-          return `${fmt(w100, 1)} W bij 100 % · ${fmt(w100 * br / 100, 1)} W bij ${br} % helderheid · ${pw.volt} V · bron: ${esc(pixelSource(pw.src))}${pw.type && pw.type.url ? ` (<a href="${esc(pw.type.url)}" target="_blank" rel="noopener">productpagina</a>)` : ""}${pw.est ? " (schatting)" : ""}${pw.inc ? " · <b>onvolledig</b>" : ""}`; })()}</div>
+          return `${fmt(w100, 1)} W bij 100 % · ${fmt(w100 * (on ? portOutput(p, on.box, on.port) : br / 100), 1)} W bij ${br} % helderheid · ${pw.volt} V · bron: ${esc(pixelSource(pw.src))}${pw.type && pw.type.url ? ` (<a href="${esc(pw.type.url)}" target="_blank" rel="noopener">productpagina</a>)` : ""}${pw.est ? " (schatting)" : ""}${pw.inc ? " · <b>onvolledig</b>" : ""}`; })()}</div>
         <label class="field" for="nt_${pi}">${tr("Notitie (bijv. aansluiting, kabellengte)", "Note (e.g. connection or cable length)")}<textarea id="nt_${pi}" rows="2" data-act="note" data-prop="${esc(pr.name)}">${esc(p.notes[pr.name] || "")}</textarea></label>
       </div>` : ""}</div>`;
   };
@@ -2354,6 +2361,13 @@ document.addEventListener("change", e => {
   }
   if (!e.target.closest || !e.target.closest("#app,#ctx")) return;
   const t = e.target; if (t.hasAttribute("data-live")) return;
+  if (t.dataset.portGamma) {
+    const p = plan(), gamma = Number(t.value);
+    if (!p) return;
+    if (PORT_GAMMAS.includes(gamma)) p.portGamma[t.dataset.portGamma] = gamma;
+    else delete p.portGamma[t.dataset.portGamma];
+    return touchPlan();
+  }
   if (t.id === "planSel") { selectPlan(t.value); return render(); }
   if (t.id === "setupSel") { selectSetup(t.value); S.report = null; S.newSetup = null; S.netAsk = false; return render(); }
   if (t.dataset.act === "note") { const p = plan(); p.notes[t.dataset.prop] = t.value; p.updatedAt = new Date().toISOString(); return mark("plan-" + p.id); }

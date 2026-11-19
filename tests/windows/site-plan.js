@@ -68,10 +68,21 @@ async function run() {
     await page.waitForFunction(() => document.querySelector("#siteBoard img")?.complete);
     await page.click("#tabPlan");
     assert.match(await page.locator('.port[data-box="falcon"][data-port="4"]').innerText(), /Left arch 1/);
+    const gamma = page.locator('[data-port-gamma="falcon:4"]');
+    const current = () => page.evaluate(() => {
+      const p = plan(), segment = p.segs.find(s => s.box === "falcon" && s.port === 4);
+      return segAmp(p, segment);
+    });
+    const linear = await current();
+    assert.ok(linear > 0);
+    await gamma.selectOption("2.3");
+    assert.ok(Math.abs(await current() / linear - 0.30 ** 1.3) < 1e-9);
     await page.waitForFunction(() => dirty.size === 0 && !flush.busy);
     assert.deepEqual(session.errors, []);
     await session.app.close();
     session = await start();
+    await session.page.click("#tabPlan");
+    assert.equal(await session.page.locator('[data-port-gamma="falcon:4"]').inputValue(), "2.3");
     await session.page.click("#tabSite");
     assert.equal(await session.page.locator(".site-pin").count(), 2);
     assert.equal(await session.page.locator("#siteBoard img").count(), 1);
