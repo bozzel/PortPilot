@@ -77,6 +77,25 @@ async function run() {
     assert.ok(linear > 0);
     await gamma.selectOption("2.3");
     assert.ok(Math.abs(await current() / linear - 0.30 ** 1.3) < 1e-9);
+    const exported = await page.evaluate(async () => {
+      const files = new Map(), originalOffer = offer;
+      offer = (name, bytes) => files.set(name.split(".").pop(), bytes);
+      try {
+        document.getElementById("btnXlsx").onclick();
+        await document.getElementById("btnPdf").onclick();
+        const book = XLSX.read(files.get("xlsx"), { type: "array" });
+        const overview = XLSX.utils.sheet_to_json(book.Sheets.Overview, { header: 1 });
+        const headers = overview.find(row => row.includes("Gamma"));
+        const row = overview.find(row => row[1] === "4" && row[2] === 100);
+        const pdf = new TextDecoder().decode(files.get("pdf"));
+        return { gamma: row?.[headers.indexOf("Gamma")], amps: row?.[headers.indexOf("Amps")], pdfHasGamma: pdf.includes("G 2.3") };
+      } finally {
+        offer = originalOffer;
+      }
+    });
+    assert.equal(exported.gamma, 2.3);
+    assert.equal(exported.amps, Math.round((await current()) * 100) / 100);
+    assert.equal(exported.pdfHasGamma, true);
     await page.waitForFunction(() => dirty.size === 0 && !flush.busy);
     assert.deepEqual(session.errors, []);
     await session.app.close();

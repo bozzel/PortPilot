@@ -1190,16 +1190,19 @@ const profLabel = (su, pw) => pw.inc ? (pw.prof === "fixed" ? tr("vast vermogen,
 function segVolt(p, s) { const su = setupOf(p), pr = propOf(s.prop); return su ? (pr ? propPower(su, pr).volt : su.volt) : 12; }
 function segAmp(p, s) { return segWatt(p, s) / (segVolt(p, s) || 12); }   // I = P / U, met de spanning van de pixels van die prop
 const PORT_GAMMAS = [2, 2.3, 2.5, 2.8, 3];
-function portOutput(p, box, port) {
+function portGamma(p, box, port) {
   const gamma = p.portGamma?.[box + ":" + port];
-  return (portBright(p, box, port) / 100) ** (PORT_GAMMAS.includes(gamma) ? gamma : 1);
+  return PORT_GAMMAS.includes(gamma) ? gamma : null;
+}
+function portOutput(p, box, port) {
+  return (portBright(p, box, port) / 100) ** (portGamma(p, box, port) ?? 1);
 }
 function segWatt(p, s) {
   const su = setupOf(p), pr = propOf(s.prop); if (!su) return 0;
   const b = s.box ? portOutput(p, s.box, s.port) : p.settings.bright / 100;
   if (!pr) return s.count * WPX(su) * b;                    // prop niet in de huidige layout: rekenen met het standaard pixeltype
   const pw = propPower(su, pr);
-  if (pw.fixed !== undefined) return pw.fixed * s.count / pr.px * b;   // vast maximum x helderheid van de poort
+  if (pw.fixed !== undefined) return pw.fixed * s.count / pr.px * (s.box ? portBright(p, s.box, s.port) : p.settings.bright) / 100;   // vast maximum x helderheid van de poort
   return s.count * pw.wpx * b;                               // pixels x W per pixel x helderheid van de poort
 }
 function migrateFixedW() {                                   // vorige versie: vast vermogen per indeling -> per opstelling
@@ -1705,8 +1708,8 @@ function renderPlan() {
           <div class="acts"><button class="small" data-act="floodok" data-prop="${esc(pr.name)}">${tr("Ja, apparaat met vast vermogen", "Yes, fixed-power device")}</button><button class="small" data-act="floodno" data-prop="${esc(pr.name)}">${tr("Nee, gewone pixels", "No, standard pixels")}</button></div></div>` : ""}
         <label class="field" for="pf_${pi}">${tr("Pixeltype", "Pixel type")}<select id="pf_${pi}" data-act="profile" data-prop="${esc(pr.name)}">${typeOptions(su, pw.prof, !pw.prof ? (language === "en" ? `Unconfirmed (suggested fixed draw: ${pr.wFixed} W)` : `Nog niet bevestigd (voorstel: vast ${pr.wFixed} W)`) : "")}</select></label>
         ${pw.prof === "fixed" ? `<label class="field" for="fw_${pi}">${tr("Vast vermogen bij 100 % (W, van het typeplaatje of de datasheet)", "Fixed power at 100% (watts, from the label or datasheet)")}<input type="text" inputmode="decimal" data-live id="fw_${pi}" data-act="fixedw" data-prop="${esc(pr.name)}" value="${esc((su.propWatt || {})[pr.name] ?? "")}"></label>` : ""}
-        <div class="hint">${(() => { const w100 = pw.fixed !== undefined ? pw.fixed : pr.px * pw.wpx, on = parts.find(s => s.box), br = on ? portBright(p, on.box, on.port) : st.bright;
-          return `${fmt(w100, 1)} W bij 100 % · ${fmt(w100 * (on ? portOutput(p, on.box, on.port) : br / 100), 1)} W bij ${br} % helderheid · ${pw.volt} V · bron: ${esc(pixelSource(pw.src))}${pw.type && pw.type.url ? ` (<a href="${esc(pw.type.url)}" target="_blank" rel="noopener">productpagina</a>)` : ""}${pw.est ? " (schatting)" : ""}${pw.inc ? " · <b>onvolledig</b>" : ""}`; })()}</div>
+        <div class="hint">${(() => { const w100 = pw.fixed !== undefined ? pw.fixed : pr.px * pw.wpx, plannedW = parts.reduce((sum, segment) => sum + segWatt(p, segment), 0);
+          return `${fmt(w100, 1)} W bij 100 % · ${fmt(plannedW, 1)} ${tr("W geschat voor deze indeling", "W estimated for this assignment")} · ${pw.volt} V · bron: ${esc(pixelSource(pw.src))}${pw.type && pw.type.url ? ` (<a href="${esc(pw.type.url)}" target="_blank" rel="noopener">productpagina</a>)` : ""}${pw.est ? " (schatting)" : ""}${pw.inc ? " · <b>onvolledig</b>" : ""}`; })()}</div>
         <label class="field" for="nt_${pi}">${tr("Notitie (bijv. aansluiting, kabellengte)", "Note (e.g. connection or cable length)")}<textarea id="nt_${pi}" rows="2" data-act="note" data-prop="${esc(pr.name)}">${esc(p.notes[pr.name] || "")}</textarea></label>
       </div>` : ""}</div>`;
   };
@@ -2671,7 +2674,7 @@ function rowsForExport(p) {
     const P = A.ports.find(x => x.box === b.id && x.port === i); let pos = 1;
     P.segs.forEach((s, k) => { const parts = p.segs.filter(x => x.prop === s.prop).sort((a, c) => a.from - c.from);
       rows.push({ boxId: b.id, box: b.name, port: vlabel(su, b.id, i), order: k + 1, prop: s.prop, deel: parts.length > 1 ? `${parts.indexOf(s) + 1}/${parts.length}` : "", px: s.count,
-        node: `${s.from}-${s.from + s.count - 1}`, poortpx: `${pos}-${pos + s.count - 1}`, br: portBright(p, b.id, i), w: Math.round(segWatt(p, s) * 10) / 10, a: Math.round(segAmp(p, s) * 100) / 100, note: p.notes[s.prop] || "" }); pos += s.count; });
+        node: `${s.from}-${s.from + s.count - 1}`, poortpx: `${pos}-${pos + s.count - 1}`, br: portBright(p, b.id, i), gamma: portGamma(p, b.id, i), w: Math.round(segWatt(p, s) * 10) / 10, a: Math.round(segAmp(p, s) * 100) / 100, note: p.notes[s.prop] || "" }); pos += s.count; });
   }
   return { A, rows, su };
 }
@@ -2680,15 +2683,15 @@ document.getElementById("btnXlsx").onclick = () => {
   if (!window.XLSX) return toast(tr("De Excel-module is niet geladen.", "The Excel module has not loaded."));
   const p = plan(), { A, rows, su } = rowsForExport(p), wb = XLSX.utils.book_new(), st = p.settings;
   const lvlTxt = P => !P.poolN ? "" : ({ ok: tr("groen", "green"), warn: tr("oranje", "amber"), bad: tr("rood", "red") }[P.lvl] || "") + (P.why.length ? ": " + P.why.map(w => w.t).join("; ") : "") + (P.inc ? tr(" (vermogen onvolledig)", " (incomplete power calculation)") : P.est ? tr(" (vermogen geschat)", " (estimated power)") : "");
-  const ov = [[tr("Indeling", "Port Assignment"), p.name], [tr("Opstelling", "Hardware Setup"), su.name], [tr("Bijgewerkt", "Updated"), new Date(p.updatedAt).toLocaleString(tr("nl-NL", "en-GB"))], ["Layout", S.layout.source], [], [tr("Box", "Device"), tr("Poort", "Port"), "Pixels", tr("Helderheid %", "Brightness %"), "Watt", tr("Ampère", "Amps"), tr("% van max A", "% of current limit"), "Status", tr("Props (in volgorde)", "Props (in order)")]];
+  const ov = [[tr("Indeling", "Port Assignment"), p.name], [tr("Opstelling", "Hardware Setup"), su.name], [tr("Bijgewerkt", "Updated"), new Date(p.updatedAt).toLocaleString(tr("nl-NL", "en-GB"))], ["Layout", S.layout.source], [], [tr("Box", "Device"), tr("Poort", "Port"), "Pixels", tr("Helderheid %", "Brightness %"), "Watt", tr("Ampère", "Amps"), tr("% van max A", "% of current limit"), "Status", tr("Props (in volgorde)", "Props (in order)"), "Gamma"]];
   for (const b of boxesOf(su)) for (let i = 1; i <= b.pixelPorts; i++) { const P = A.ports.find(x => x.box === b.id && x.port === i);
-    ov.push([b.name, vlabel(su, b.id, i), P.n || "", P.n ? portBright(p, b.id, i) : "", P.n ? Math.round(P.w * 10) / 10 : "", P.n ? Math.round(P.a * 100) / 100 : "", P.n ? Math.round(P.wp) : "", lvlTxt(P) + (P.poolSize > 1 ? ` (pool ${P.poolN})` : ""), P.segs.map(s => `${segLabel(p, s)} (${s.count})`).join(", ")]); }
-  const ws1 = XLSX.utils.aoa_to_sheet(ov); ws1["!cols"] = [{ wch: 18 }, { wch: 6 }, { wch: 8 }, { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 11 }, { wch: 26 }, { wch: 70 }]; XLSX.utils.book_append_sheet(wb, ws1, tr("Overzicht", "Overview"));
+    ov.push([b.name, vlabel(su, b.id, i), P.n || "", P.n ? portBright(p, b.id, i) : "", P.n ? Math.round(P.w * 10) / 10 : "", P.n ? Math.round(P.a * 100) / 100 : "", P.n ? Math.round(P.wp) : "", lvlTxt(P) + (P.poolSize > 1 ? ` (pool ${P.poolN})` : ""), P.segs.map(s => `${segLabel(p, s)} (${s.count})`).join(", "), portGamma(p, b.id, i)]); }
+  const ws1 = XLSX.utils.aoa_to_sheet(ov); ws1["!cols"] = [{ wch: 18 }, { wch: 6 }, { wch: 8 }, { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 11 }, { wch: 26 }, { wch: 70 }, { wch: 8 }]; XLSX.utils.book_append_sheet(wb, ws1, tr("Overzicht", "Overview"));
   const usedNames = new Set([tr("Overzicht", "Overview"), tr("Voedingen", "Power Supplies"), tr("Meldingen", "Messages"), tr("Opstelling", "Hardware Setup")]);
   for (const b of boxesOf(su)) {
-    const head = [tr("Poort", "Port"), tr("Volgorde", "Order"), "Prop", tr("Deel", "Part"), "Pixels", tr("Nodes van prop", "Prop nodes"), tr("Pixels op poort", "Pixels on port"), tr("Helderheid %", "Brightness %"), "Watt", tr("Ampère", "Amps"), tr("Notitie", "Note")];
-    const data = rows.filter(r => r.boxId === b.id).map(r => [r.port, r.order, r.prop, r.deel, r.px, r.node, r.poortpx, r.br, r.w, r.a, r.note]);
-    const ws = XLSX.utils.aoa_to_sheet([[b.name + " - " + boxMeta(su, b)], [], head, ...data]); ws["!cols"] = [{ wch: 6 }, { wch: 9 }, { wch: 34 }, { wch: 6 }, { wch: 7 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 40 }];
+    const head = [tr("Poort", "Port"), tr("Volgorde", "Order"), "Prop", tr("Deel", "Part"), "Pixels", tr("Nodes van prop", "Prop nodes"), tr("Pixels op poort", "Pixels on port"), tr("Helderheid %", "Brightness %"), "Watt", tr("Ampère", "Amps"), tr("Notitie", "Note"), "Gamma"];
+    const data = rows.filter(r => r.boxId === b.id).map(r => [r.port, r.order, r.prop, r.deel, r.px, r.node, r.poortpx, r.br, r.w, r.a, r.note, r.gamma]);
+    const ws = XLSX.utils.aoa_to_sheet([[b.name + " - " + boxMeta(su, b)], [], head, ...data]); ws["!cols"] = [{ wch: 6 }, { wch: 9 }, { wch: 34 }, { wch: 6 }, { wch: 7 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 7 }, { wch: 8 }, { wch: 40 }, { wch: 8 }];
     let nm = b.name.replace(/[\\/?*[\]:]/g, "").slice(0, 28) || tr("Box", "Device"); while (usedNames.has(nm)) nm = nm.slice(0, 26) + "_" + Math.floor(Math.random() * 9); usedNames.add(nm);
     XLSX.utils.book_append_sheet(wb, ws, nm);
   }
@@ -2802,7 +2805,7 @@ document.getElementById("btnPdf").onclick = async () => {
       // cijfers rechts
       doc.setTextColor(...C.ink); doc.setFont("helvetica", "bold"); doc.setFontSize(8.6);
       doc.text(P.n ? `${P.n} px${P.poolSize > 1 ? ` (pool ${P.poolN})` : ""}` : "leeg", W - M - 2, y + (P.n ? rowH / 2 - .9 : rowH / 2 + .9), { align: "right" });
-      if (P.n) { doc.setFont("helvetica", "normal"); doc.setFontSize(7.2); doc.setTextColor(...C.grey); doc.text(`${P.w.toFixed(1)} W - ${P.a.toFixed(2)} A - ${portBright(p, b.id, P.port)} % - ${Math.round(pctW)} % van ${fmt(b.maxA, 1)} A`, W - M - 2, y + rowH / 2 + 2.4, { align: "right" }); }
+      if (P.n) { doc.setFont("helvetica", "normal"); doc.setFontSize(7.2); doc.setTextColor(...C.grey); doc.text(`${P.w.toFixed(1)} W - ${P.a.toFixed(2)} A - ${portBright(p, b.id, P.port)} %${portGamma(p, b.id, P.port) ? " / G " + fmt(portGamma(p, b.id, P.port), 1) : ""} - ${Math.round(pctW)} % van ${fmt(b.maxA, 1)} A`, W - M - 2, y + rowH / 2 + 2.4, { align: "right" }); }
       y += rowHp;
     }
     doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...C.grey);
