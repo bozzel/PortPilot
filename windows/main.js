@@ -7,10 +7,15 @@ const fs = require("fs"), path = require("path");
 
 const VERSION = app.getVersion();
 const isMac = process.platform === "darwin";
+const isDevelopmentPreview = VERSION.includes("-dev.");
 const testProfile = process.env.PORTPILOT_TEST_PROFILE;
 if (testProfile && path.isAbsolute(testProfile)) {
   fs.mkdirSync(testProfile, { recursive: true });
   app.setPath("userData", testProfile);
+} else if (isDevelopmentPreview) {
+  const previewProfile = path.join(app.getPath("appData"), "PortPilot " + VERSION.split(".")[0] + " Preview");
+  fs.mkdirSync(previewProfile, { recursive: true });
+  app.setPath("userData", previewProfile);
 }
 let win = null;
 const languageFile = () => path.join(userDir(), "language.txt");
@@ -132,6 +137,7 @@ const newer = (a, b) => { const x = String(a).replace(/^v/i, "").split(/[.-]/).m
   for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 let lastUpdate = null;
 async function checkUpdate() {
+  if (isDevelopmentPreview) return { available: false };
   const r = await net.fetch(UPDATE_API, { headers: { "Accept": "application/vnd.github+json", "User-Agent": "PortPilot/" + VERSION } });
   if (r.status === 404) return { available: false, none: true };
   if (!r.ok) throw new Error("GitHub antwoordde met " + r.status);

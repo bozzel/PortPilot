@@ -1,0 +1,95 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { _electron: electron } = require("playwright");
+
+const root = path.resolve(__dirname, "../../windows");
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), "portpilot-site-plan-"));
+const executablePath = process.env.PORTPILOT_ELECTRON || require(path.join(root, "node_modules/electron"));
+
+async function start() {
+  const app = await electron.launch({
+    executablePath,
+    args: [root, ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+    env: { ...process.env, PORTPILOT_TEST_PROFILE: profile },
+  });
+  const page = await app.firstWindow();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    await page.waitForFunction(() => typeof S !== "undefined" && !S.loading);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    return { app, page, errors };
+  } catch (error) {
+    await app.close();
+    throw new Error(errors.join("\n") || error.message);
+  }
+}
+
+async function run() {
+  let session = await start();
+  try {
+    const { page } = session;
+    await page.selectOption("#ppLanguage", "en");
+    await page.locator('input[name="nsMode"][value="demo"]').check();
+    await page.click('[data-act="nsgo"]');
+    await page.click("#tabPlan");
+    await page.click('[data-act="demo"]');
+    await page.click('[data-act="limlater"]');
+    await page.click("#tabSite");
+    assert.match(await page.locator("#tabSite").innerText(), /Site Plan/);
+
+    const board = page.locator("#siteBoard");
+    const controller = page.locator('.site-item[data-site-item="box:falcon"]');
+    await controller.dragTo(board, { targetPosition: { x: 180, y: 140 } });
+    const prop = page.locator('.site-item[data-site-item="prop:Example - Left arch 1"]');
+    await prop.click();
+    await board.click({ position: { x: 500, y: 170 } });
+    await page.fill("#siteZoneName", "Front yard");
+    await page.click('[data-site-action="zone-add"]');
+    await page.selectOption("#siteZone", "Front yard");
+    await page.fill("#siteWidth", "25");
+    await page.press("#siteWidth", "Tab");
+    await page.selectOption("#siteBox", "falcon");
+    const port = page.locator('[data-site-action="assign"][data-port="4"]');
+    await prop.dragTo(port);
+    await page.waitForFunction(() => plan().segs.some(segment =>
+      segment.prop === "Example - Left arch 1" && segment.box === "falcon" && segment.port === 4));
+    await page.locator('[data-site-action="route"]').click();
+    await board.click({ position: { x: 340, y: 260 } });
+    await page.fill("#siteRouteLength", "8.5");
+    await page.press("#siteRouteLength", "Tab");
+    await page.click('[data-site-action="route-done"]');
+    assert.equal((await board.locator("polyline").getAttribute("points")).split(" ").length, 3);
+    assert.match(await page.locator('[data-site-action="route"]').innerText(), /8\.5 m/);
+
+    await page.locator("#sitePhoto").setInputFiles(path.join(root, "build/icon.png"));
+    await page.waitForFunction(() => document.querySelector("#siteBoard img")?.complete);
+    await page.click("#tabPlan");
+    assert.match(await page.locator('.port[data-box="falcon"][data-port="4"]').innerText(), /Left arch 1/);
+    await page.waitForFunction(() => dirty.size === 0 && !flush.busy);
+    assert.deepEqual(session.errors, []);
+    await session.app.close();
+    session = await start();
+    await session.page.click("#tabSite");
+    assert.equal(await session.page.locator(".site-pin").count(), 2);
+    assert.equal(await session.page.locator("#siteBoard img").count(), 1);
+    assert.equal(await session.page.locator("#siteWidth").inputValue(), "25");
+    await session.page.locator('.site-pin[data-kind="prop"]').click();
+    assert.equal(await session.page.locator("#siteZone").inputValue(), "Front yard");
+    assert.equal((await session.page.locator("#siteBoard polyline").getAttribute("points")).split(" ").length, 3);
+    assert.match(await session.page.locator('[data-site-action="route"]').innerText(), /8\.5 m/);
+    await session.page.selectOption("#ppLanguage", "nl");
+    await session.page.click("#btnLimits");
+    await session.page.selectOption("#ppTheme", "light");
+    assert.match(await session.page.locator("#tabSite").innerText(), /Plattegrond/);
+    assert.equal(await session.page.locator("html").getAttribute("data-theme"), "light");
+    assert.deepEqual(session.errors, []);
+    console.log("Site Plan: placement, drag-to-port, cable route, photo, locations and restart passed.");
+  } finally {
+    await session.app.close();
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });

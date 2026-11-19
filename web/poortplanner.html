@@ -215,6 +215,26 @@ details>summary{cursor:pointer;font-weight:600}
 .pxt td.c,.pxt th.c{text-align:center;min-width:84px}
 .pxt td.pn{position:sticky;left:0;background:var(--panel);min-width:180px}
 .pxt input[type=radio]{width:18px;height:18px;cursor:pointer}
+.site-workspace{display:grid;grid-template-columns:minmax(150px,205px) minmax(0,1fr) minmax(190px,245px);gap:12px;align-items:start}
+.site-sidebar{display:grid;gap:8px;max-height:70vh;overflow:auto;padding:12px}
+.site-sidebar h2,.site-sidebar p{margin:0}
+.site-sidebar label{display:grid;gap:4px}
+.site-sidebar select{width:100%}
+.site-item{text-align:left;overflow-wrap:anywhere}
+.site-item[aria-pressed=true],.site-pin[aria-pressed=true]{outline:2px solid var(--accent)}
+.site-board{aspect-ratio:5/3;position:relative;overflow:hidden;border:1px solid var(--line);border-radius:10px;background-color:var(--panel);background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:20px 20px}
+.site-board>img,.site-board>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.site-board>img{object-fit:contain}
+.site-board[data-routing]{cursor:crosshair}
+.site-pin{position:absolute;transform:translate(-50%,-50%);padding:4px 7px;max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:grab;box-shadow:0 2px 7px #0005}
+.site-pin[data-kind=power]{border-color:var(--power)}
+.site-pin[data-kind=box]{border-color:var(--accent)}
+.site-port{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 6px}
+.site-route-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:12px}
+.site-route-tools label{display:grid;gap:4px}
+.site-port-list{max-height:220px;overflow:auto;display:grid;gap:4px}
+@media(max-width:950px){.site-workspace{grid-template-columns:155px minmax(0,1fr)}.site-workspace>aside:last-child{grid-column:1/-1}}
+@media(max-width:600px){.site-workspace{grid-template-columns:minmax(0,1fr)}.site-workspace>aside{max-height:220px}}
 </style>
 
 <div class="top">
@@ -242,6 +262,7 @@ details>summary{cursor:pointer;font-weight:600}
   <button role="tab" id="tabSchema" data-tab="schema" aria-selected="false" data-en="2 · Wiring Diagram">2 · Schema</button>
   <button role="tab" id="tabPlan" data-tab="plan" aria-selected="true" data-en="3 · Port Assignment">3 · Indeling</button>
   <button role="tab" id="tabPx" data-tab="px" aria-selected="false" data-en="4 · Pixel Types">4 · Pixeltypes</button>
+  <button role="tab" id="tabSite" data-tab="site" aria-selected="false" data-en="5 · Site Plan">5 · Plattegrond</button>
 </div>
 
 <div id="app"></div>
@@ -1418,12 +1439,13 @@ function render() {
   document.getElementById("tabSetup").setAttribute("aria-selected", S.tab === "setup");
   document.getElementById("tabSchema").setAttribute("aria-selected", S.tab === "schema");
   document.getElementById("tabPx").setAttribute("aria-selected", S.tab === "px");
+  document.getElementById("tabSite").setAttribute("aria-selected", S.tab === "site");
   syncCtx();
   const none = !S.loading && !Object.keys(S.setups).length;
   document.querySelector(".tabs").hidden = none;
   document.getElementById("ctx").innerHTML = none || S.loading ? "" : ctxHtml();
   if (none) { app.innerHTML = limEditHtml() + pasteBoxHtml() + startHtml(); return; }
-  app.innerHTML = limEditHtml() + guideHtml() + reportHtml() + pasteBoxHtml() + (S.wiz ? wizHtml() : "") + (S.netAsk ? netAskHtml() : "") + (S.newSetup ? newSetupHtml() : "") + (S.tab === "setup" ? renderSetup() : S.tab === "px" ? renderPx() : S.tab === "schema" ? renderSchema() : renderPlan());
+  app.innerHTML = limEditHtml() + guideHtml() + reportHtml() + pasteBoxHtml() + (S.wiz ? wizHtml() : "") + (S.netAsk ? netAskHtml() : "") + (S.newSetup ? newSetupHtml() : "") + (S.tab === "setup" ? renderSetup() : S.tab === "px" ? renderPx() : S.tab === "schema" ? renderSchema() : S.tab === "site" ? renderSite() : renderPlan());
   if (keepId) { const el = document.getElementById(keepId); if (el) { if (typed !== null) el.value = typed; if (document.activeElement !== el) el.focus({ preventScroll: true }); try { if (selS !== null) el.setSelectionRange(selS, selE); } catch (e) { } } }
 }
 /* ---------- stappenplan voor de eerste keer */
@@ -1883,6 +1905,238 @@ function renderSetup() {
 
 /* ================================================================== gebeurtenissen */
 const app = document.getElementById("app");
+/* The site plan belongs to the hardware setup. Connections follow the active assignment. */
+function siteModel() {
+  const setup = S.setups[S.curSetup], assignment = plan();
+  if (!setup) return null;
+  const map = setup.sitePlan || { pins: [], routes: [], zones: [], widthMeters: 0, photo: "" };
+  const boxes = boxesOf(setup);
+  const items = [
+    ...boxes.map(box => ({ id: "box:" + box.id, name: box.name, kind: "box", box })),
+    ...setup.psus.map(psu => ({ id: "power:" + psu.id, name: psu.name, kind: "power" })),
+    ...(S.layout?.props || []).map(prop => ({ id: "prop:" + prop.name, name: prop.name, kind: "prop" })),
+  ];
+  const links = new Map();
+  const addLink = (from, to, kind, port = "") => {
+    const a = items.find(item => item.id === from), b = items.find(item => item.id === to);
+    if (!a || !b) return;
+    const id = JSON.stringify([from, to, kind, port]);
+    links.set(id, { id, a, b, kind, port });
+  };
+  for (const box of boxes) {
+    if (box.up) addLink("box:" + (box.up.ctrl || box.up.after), "box:" + box.id, "data");
+  }
+  for (const psu of setup.psus) {
+    if (psu.box) addLink("power:" + psu.id, "box:" + psu.box, "power");
+  }
+  if (assignment) for (const box of boxes) {
+    for (let port = 1; port <= box.pixelPorts; port++) {
+      let from = "box:" + box.id;
+      for (const segment of segsOn(assignment, box.id, port)) {
+        const to = "prop:" + segment.prop;
+        if (from !== to) addLink(from, to, "data", box.id + ":" + port);
+        from = to;
+      }
+    }
+  }
+  return { setup, assignment, map, items, links: [...links.values()] };
+}
+
+function siteLinks(model) {
+  const positions = new Map(model.map.pins.map(pin => [pin.id, pin]));
+  return model.links.flatMap(link => {
+    const start = positions.get(link.a.id), end = positions.get(link.b.id);
+    if (!start || !end) return [];
+    const route = model.map.routes.find(route => route.id === link.id);
+    const points = [start, ...(route?.points || []), end];
+    const distance = points.slice(1).reduce((sum, point, index) => sum + Math.hypot(point.x - points[index].x, point.y - points[index].y), 0);
+    const measured = route?.lengthMeters || 0;
+    return [{ ...link, points, measured, length: measured || distance * model.map.widthMeters / 1000 }];
+  });
+}
+
+function siteEdit(model, edit) {
+  model.setup.sitePlan = model.map;
+  edit(model.map);
+  touchSetup(model.setup);
+}
+
+function renderSite() {
+  const model = siteModel();
+  if (!model) return "";
+  const { map, items, assignment, setup } = model;
+  const selected = items.find(item => item.id === S.siteItem);
+  const links = siteLinks(model);
+  const editing = links.find(link => link.id === S.siteRoute);
+  const pins = new Map(map.pins.map(pin => [pin.id, pin]));
+  const analysis = assignment && analyse(assignment);
+  const supply = selected?.kind === "power" && analysis?.psus.find(psu => "power:" + psu.id === selected.id);
+  const propSegments = selected?.kind === "prop" && assignment ? assignment.segs.filter(segment => segment.prop === selected.name) : [];
+  const selectedSegment = propSegments.find(segment => segment.id === S.siteSegment) || propSegments[0];
+  const pin = selected && pins.get(selected.id);
+  const ports = analysis?.ports.filter(port => port.box === (selected?.box?.id || S.siteBox)) || [];
+  const related = links.filter(link => link.a.id === selected?.id || link.b.id === selected?.id);
+  const labels = { box: tr("Apparaten", "Devices"), power: tr("Voedingen", "Power supplies"), prop: tr("Props", "Props") };
+  const itemAttrs = item => `data-site-item="${esc(item.id)}" draggable="true" aria-pressed="${item === selected}" title="${esc(item.name)}"`;
+  const boxOptions = items.filter(item => item.box).map(item => `<option value="${esc(item.box.id)}"${item.box.id === S.siteBox ? " selected" : ""}>${esc(item.name)}</option>`).join("");
+  const mapImage = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(map.photo) ? `<img src="${map.photo}" alt="">` : "";
+  const lines = links.map(link => `<polyline points="${link.points.map(point => `${point.x},${point.y}`).join(" ")}" fill="none" stroke="${link.kind === "data" ? "var(--accent)" : "var(--power)"}" stroke-width="${editing === link ? 5 : 3}" ${link.kind === "power" ? 'stroke-dasharray="8 5"' : ""}/>`).join("");
+  return `<section class="panel">
+    <header><h2>${tr("Plattegrond", "Site Plan")}</h2><button data-act="gotab" data-tab="schema">${tr("Open schema", "Open Wiring Diagram")}</button></header>
+    <div class="site-route-tools">
+      <label>${tr("Achtergrondfoto", "Background photo")}<input type="file" id="sitePhoto" accept="image/png,image/jpeg,image/webp"></label>
+      ${map.photo ? `<button data-site-action="photo-remove">${tr("Foto verwijderen", "Remove photo")}</button>` : ""}
+      <label>${tr("Breedte van het canvas (m)", "Canvas width (m)")}<input id="siteWidth" type="number" min="0" step="any" value="${map.widthMeters || ""}"></label>
+      <label>${tr("Nieuwe locatie", "New location")}<input id="siteZoneName" maxlength="60"></label>
+      <button data-site-action="zone-add">${tr("Locatie toevoegen", "Add location")}</button>
+    </div>
+    <div class="site-workspace">
+      <aside class="panel site-sidebar" aria-label="${tr("Onderdelen", "Components")}">
+        <p class="muted">${tr("Sleep naar de kaart, of selecteer en klik op de kaart.", "Drag onto the map, or select an item and click the map.")}</p>
+        ${Object.keys(labels).map(kind => `<h2>${labels[kind]}</h2>${items.filter(item => item.kind === kind).map(item =>
+          `<button class="small site-item" ${itemAttrs(item)}>${esc(item.name)}${pins.has(item.id) ? " ✓" : ""}</button>`).join("") || "—"}`).join("")}
+      </aside>
+      <div>
+        <div class="site-board" id="siteBoard" ${editing ? "data-routing" : ""}>
+          ${mapImage}<svg viewBox="0 0 1000 600" aria-hidden="true">${lines}</svg>
+          ${items.filter(item => pins.has(item.id)).map(item => {
+            const point = pins.get(item.id);
+            return `<button class="site-pin" data-kind="${item.kind}" ${itemAttrs(item)} style="left:${point.x / 10}%;top:${point.y / 6}%">${esc(item.name)}</button>`;
+          }).join("")}
+        </div>
+        <p class="muted">${editing ? tr("Klik op de kaart om routepunten toe te voegen.", "Click the map to add waypoints.") : tr("Doorgetrokken: data · gestreept: voeding. Lengtes zijn schattingen op basis van de getekende route.", "Solid lines: data · dashed lines: power. Lengths are estimates based on the drawn route.")}</p>
+      </div>
+      <aside class="panel site-sidebar" aria-label="${tr("Details", "Details")}">
+        <h2>${selected ? esc(selected.name) : tr("Details", "Details")}</h2>
+        ${supply ? `<p>${tr("Geschatte belasting", "Estimated load")} · ${fmt(supply.w, 1)} W · ${fmt(supply.a, 1)} A</p>` : ""}
+        ${pin ? `<label>${tr("Locatie", "Location")}<select id="siteZone"><option value="">—</option>${map.zones.map(zone => `<option${zone === pin.zone ? " selected" : ""}>${esc(zone)}</option>`).join("")}</select></label>
+          <button data-site-action="pin-remove">${tr("Van kaart halen", "Remove from map")}</button>` : ""}
+        ${selectedSegment ? `<label>${tr("Propdeel", "Prop section")}<select id="siteSegment">${propSegments.map(segment => `<option value="${esc(segment.id)}"${segment === selectedSegment ? " selected" : ""}>${esc(segLabel(assignment, segment))} · ${segment.count} px</option>`).join("")}</select></label>
+          <p>${selectedSegment.box ? esc(boxById(setup, selectedSegment.box)?.name || "") + " · " + esc(vlabel(setup, selectedSegment.box, selectedSegment.port)) : tr("Niet toegewezen", "Unassigned")}</p>
+          <label>${tr("Doelapparaat", "Destination device")}<select id="siteBox"><option value="">—</option>${boxOptions}</select></label>` : ""}
+        ${ports.length ? `<div class="site-port-list">${ports.map(port => `<button class="site-port" data-site-action="assign" data-box="${esc(port.box)}" data-port="${port.port}" ${selectedSegment ? "" : "disabled"}>
+          <b>${esc(vlabel(setup, port.box, port.port))}</b><span>${port.n} px · ${fmt(port.a, 1)} A</span>${port.why.length ? '<span title="' + esc(port.why.map(reason => reason.t).join("\n")) + '" aria-label="' + tr("Waarschuwing", "Warning") + '">⚠</span>' : ""}</button>`).join("")}</div>` : ""}
+        ${related.map(link => `<button class="small site-item" data-site-action="route" data-link="${esc(link.id)}" aria-pressed="${link === editing}">${esc(link.a.name)} → ${esc(link.b.name)}${link.length ? ` · ${link.measured ? "" : "≈ "}${fmt(link.length, 1)} m` : ""}</button>`).join("")}
+        ${editing ? `<label>${tr("Werkelijke kabellengte (m)", "Measured cable length (m)")}<input id="siteRouteLength" type="number" min="0" step="any" value="${editing.measured || ""}"></label>
+          <button data-site-action="route-clear">${tr("Routepunten wissen", "Clear waypoints")}</button><button data-site-action="route-done">${tr("Klaar", "Done")}</button>` : ""}
+      </aside>
+    </div>
+  </section>`;
+}
+
+function siteClick(event) {
+  const item = event.target.closest("[data-site-item]"), action = event.target.closest("[data-site-action]");
+  const board = event.target.closest("#siteBoard");
+  if (!item && !action && !board) return;
+  const model = siteModel();
+  if (item) {
+    S.siteItem = item.dataset.siteItem;
+    S.siteSegment = S.siteBox = S.siteRoute = null;
+    return render();
+  }
+  if (board && !action) return sitePlace(event, board, S.siteItem);
+  const { siteAction, box, port, link } = action.dataset;
+  if (siteAction === "assign") {
+    const segments = model.assignment?.segs.filter(segment => "prop:" + segment.prop === S.siteItem) || [];
+    const segment = segments.find(segment => segment.id === S.siteSegment) || segments[0];
+    if (segment) return moveSeg(segment.id, box, Number(port));
+  }
+  if (siteAction === "photo-remove") return siteEdit(model, map => { map.photo = ""; });
+  if (siteAction === "zone-add") {
+    const zone = document.getElementById("siteZoneName").value.trim();
+    if (zone && !model.map.zones.includes(zone)) return siteEdit(model, map => { map.zones.push(zone); });
+  }
+  if (siteAction === "pin-remove") {
+    S.siteRoute = null;
+    return siteEdit(model, map => { map.pins = map.pins.filter(pin => pin.id !== S.siteItem); });
+  }
+  if (siteAction === "route") { S.siteRoute = link === S.siteRoute ? null : link; return render(); }
+  if (siteAction === "route-done") { S.siteRoute = null; return render(); }
+  if (siteAction === "route-clear") return siteEdit(model, map => { siteRouteRecord(map).points = []; });
+}
+
+function siteRouteRecord(map) {
+  let route = map.routes.find(route => route.id === S.siteRoute);
+  if (!route) {
+    route = { id: S.siteRoute, points: [] };
+    map.routes.push(route);
+  }
+  return route;
+}
+
+function sitePlace(event, board, id, dragged = false) {
+  const model = siteModel(), bounds = board.getBoundingClientRect();
+  const x = Math.round(Math.max(0, Math.min(1000, (event.clientX - bounds.left) * 1000 / bounds.width)));
+  const y = Math.round(Math.max(0, Math.min(600, (event.clientY - bounds.top) * 600 / bounds.height)));
+  if (!dragged && siteLinks(model).some(link => link.id === S.siteRoute)) {
+    return siteEdit(model, map => { siteRouteRecord(map).points.push({ x, y }); });
+  }
+  if (!model.items.some(item => item.id === id)) return;
+  S.siteItem = id; S.siteRoute = null;
+  siteEdit(model, map => {
+    const pin = map.pins.find(pin => pin.id === id);
+    if (pin) Object.assign(pin, { x, y });
+    else map.pins.push({ id, x, y, zone: "" });
+  });
+}
+
+async function sitePhoto(input, model) {
+  const file = input.files[0];
+  if (!file) return;
+  let bitmap;
+  try {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 20 * 1024 * 1024) throw Error();
+    bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200; canvas.height = 720;
+    const ctx = canvas.getContext("2d"), scale = Math.min(canvas.width / bitmap.width, canvas.height / bitmap.height);
+    const width = bitmap.width * scale, height = bitmap.height * scale;
+    ctx.fillStyle = "#20282b"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+    const photo = canvas.toDataURL("image/jpeg", .78);
+    if (S.setups[model.setup.id] === model.setup) {
+      const latest = model.setup.sitePlan || model.map;
+      siteEdit({ ...model, map: latest }, map => { map.photo = photo; });
+    }
+  } catch {
+    toast(tr("Kies een geldige JPG, PNG of WebP van maximaal 20 MB.", "Choose a valid JPG, PNG or WebP up to 20 MB."));
+  } finally {
+    bitmap?.close();
+  }
+}
+
+document.addEventListener("click", siteClick);
+document.addEventListener("change", event => {
+  const input = event.target, id = input.id;
+  if (!["sitePhoto", "siteWidth", "siteZone", "siteSegment", "siteBox", "siteRouteLength"].includes(id)) return;
+  const model = siteModel();
+  if (id === "sitePhoto") return sitePhoto(input, model);
+  if (id === "siteWidth") return siteEdit(model, map => { map.widthMeters = input.valueAsNumber > 0 ? input.valueAsNumber : 0; });
+  if (id === "siteRouteLength") return siteEdit(model, map => { siteRouteRecord(map).lengthMeters = input.valueAsNumber > 0 ? input.valueAsNumber : 0; });
+  if (id === "siteZone") return siteEdit(model, map => { map.pins.find(pin => pin.id === S.siteItem).zone = input.value; });
+  if (id === "siteSegment") S.siteSegment = input.value;
+  if (id === "siteBox") S.siteBox = input.value;
+  render();
+});
+const SITE_ITEM_DRAG = "application/x-portpilot-site-item";
+document.addEventListener("dragstart", event => {
+  const item = event.target.closest("[data-site-item]");
+  if (item) event.dataTransfer.setData(SITE_ITEM_DRAG, item.dataset.siteItem);
+});
+document.addEventListener("dragover", event => {
+  if (event.target.closest('#siteBoard,[data-site-action="assign"]:enabled') && event.dataTransfer.types.includes(SITE_ITEM_DRAG)) event.preventDefault();
+});
+document.addEventListener("drop", event => {
+  const board = event.target.closest("#siteBoard"), port = event.target.closest('[data-site-action="assign"]:enabled');
+  if ((!board && !port) || !event.dataTransfer.types.includes(SITE_ITEM_DRAG)) return;
+  event.preventDefault();
+  const item = event.dataTransfer.getData(SITE_ITEM_DRAG);
+  if (board) return sitePlace(event, board, item, true);
+  const segments = plan()?.segs.filter(segment => "prop:" + segment.prop === item) || [];
+  const segment = segments.find(segment => segment.id === S.siteSegment) || segments[0];
+  if (segment) moveSeg(segment.id, port.dataset.box, Number(port.dataset.port));
+});
+
 function gotoTab(tab) { S.tab = tab; S.confirm = null; S.renaming = null; S.sPend = null; S.sSel = null; if (tab === "setup" && !UI.setupSeen) { UI.setupSeen = true; saveUI(); } render(); }
 document.querySelector(".tabs").addEventListener("click", e => { const t = e.target.closest("[data-tab]"); if (!t) return; gotoTab(t.dataset.tab); });
 document.getElementById("btnLimits").onclick = () => { S.limEdit = true; render(); window.scrollTo({ top: 0 }); const i = document.getElementById("le_g"); i && i.focus(); };
