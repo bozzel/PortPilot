@@ -226,6 +226,10 @@ details>summary{cursor:pointer;font-weight:600}
 .site-board>img,.site-board>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .site-board>img{object-fit:contain}
 .site-board[data-routing]{cursor:crosshair}
+.site-box-details{position:absolute;z-index:2;top:10px;right:10px;width:min(300px,calc(100% - 20px));max-height:calc(100% - 20px);overflow:auto;padding:12px;background:var(--panel);border:1px solid var(--accent);border-radius:8px;box-shadow:0 3px 12px #0008}
+.site-box-details header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0}
+.site-box-details h3{margin:0}
+.site-box-details li{margin:6px 0}
 .site-pin{position:absolute;transform:translate(-50%,-50%);padding:4px 7px;max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:grab;box-shadow:0 2px 7px #0005}
 .site-pin[data-kind=power]{border-color:var(--power)}
 .site-pin[data-kind=box]{border-color:var(--accent)}
@@ -1911,9 +1915,14 @@ function siteModel() {
   if (!setup) return null;
   const map = setup.sitePlan || { pins: [], routes: [], zones: [], widthMeters: 0, photo: "" };
   const boxes = boxesOf(setup);
+  const enclosed = psu => boxes.some(box => box.id === psu.box) && !(map.externalPower || []).includes(psu.id);
   const items = [
-    ...boxes.map(box => ({ id: "box:" + box.id, name: box.name, kind: "box", box })),
-    ...setup.psus.map(psu => ({ id: "power:" + psu.id, name: psu.name, kind: "power" })),
+    ...boxes.map(box => ({
+      id: "box:" + box.id, kind: "box", box,
+      name: map.enclosures?.find(entry => entry.box === box.id)?.name || box.name,
+      supplies: setup.psus.filter(psu => psu.box === box.id).map(psu => ({ ...psu, internal: enclosed(psu) })),
+    })),
+    ...setup.psus.filter(psu => !enclosed(psu)).map(psu => ({ id: "power:" + psu.id, name: psu.name, kind: "power" })),
     ...(S.layout?.props || []).map(prop => ({ id: "prop:" + prop.name, name: prop.name, kind: "prop" })),
   ];
   const links = new Map();
@@ -1928,6 +1937,10 @@ function siteModel() {
   }
   for (const psu of setup.psus) {
     if (psu.box) addLink("power:" + psu.id, "box:" + psu.box, "power");
+  }
+  for (const feed of map.injectionFeeds || []) {
+    const psu = setup.psus.find(supply => supply.id === feed.psu);
+    if (psu) addLink(enclosed(psu) ? "box:" + psu.box : "power:" + psu.id, feed.prop, "power", psu.id);
   }
   if (assignment) for (const box of boxes) {
     for (let port = 1; port <= box.pixelPorts; port++) {
@@ -1976,7 +1989,19 @@ function renderSite() {
   const pin = selected && pins.get(selected.id);
   const ports = analysis?.ports.filter(port => port.box === (selected?.box?.id || S.siteBox)) || [];
   const related = links.filter(link => link.a.id === selected?.id || link.b.id === selected?.id);
-  const labels = { box: tr("Apparaten", "Devices"), power: tr("Voedingen", "Power supplies"), prop: tr("Props", "Props") };
+  const injectionFeeds = (map.injectionFeeds || []).filter(feed => feed.prop === selected?.id);
+  const labels = { box: tr("Kasten", "Enclosures"), power: tr("Losse voedingen", "External power supplies"), prop: tr("Props", "Props") };
+  const enclosure = items.find(item => item.box && item.id === S.siteOpenBox && pins.has(item.id));
+  const enclosureDetails = enclosure ? `<section class="site-box-details" aria-label="${esc(enclosure.name)}">
+      <header><h3>${esc(enclosure.name)}</h3><button class="small" data-site-action="box-close">${tr("Sluiten", "Close")}</button></header>
+      <p>${isRx(enclosure.box) ? tr("Receiver", "Receiver") : tr("Controller", "Controller")} · ${esc(enclosure.box.name)} · ${enclosure.box.pixelPorts} ${tr("poorten", "ports")}</p>
+      <strong>${tr("Voedingen", "Power supplies")}</strong>
+      ${enclosure.supplies.length ? `<ul>${enclosure.supplies.map(psu => {
+        const load = analysis?.psus.find(entry => entry.id === psu.id);
+        return `<li>${esc(psu.name)} · ${fmt(psu.volt)} V · ${load ? fmt(load.w, 1) + " / " : ""}${fmt(psu.watt)} W
+          <label><input type="checkbox" data-site-external="${esc(psu.id)}"${psu.internal ? "" : " checked"}> ${tr("Buiten de kast", "Outside enclosure")}</label></li>`;
+      }).join("")}</ul>` : `<p>${tr("Geen voeding toegewezen", "No power supply assigned")}</p>`}
+    </section>` : "";
   const itemAttrs = item => `data-site-item="${esc(item.id)}" draggable="true" aria-pressed="${item === selected}" title="${esc(item.name)}"`;
   const boxOptions = items.filter(item => item.box).map(item => `<option value="${esc(item.box.id)}"${item.box.id === S.siteBox ? " selected" : ""}>${esc(item.name)}</option>`).join("");
   const mapImage = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(map.photo) ? `<img src="${map.photo}" alt="">` : "";
@@ -2001,13 +2026,15 @@ function renderSite() {
           ${mapImage}<svg viewBox="0 0 1000 600" aria-hidden="true">${lines}</svg>
           ${items.filter(item => pins.has(item.id)).map(item => {
             const point = pins.get(item.id);
-            return `<button class="site-pin" data-kind="${item.kind}" ${itemAttrs(item)} style="left:${point.x / 10}%;top:${point.y / 6}%">${esc(item.name)}</button>`;
+            return `<button class="site-pin" data-kind="${item.kind}" ${itemAttrs(item)}${item.box ? ' aria-expanded="' + (item === enclosure) + '"' : ""} style="left:${point.x / 10}%;top:${point.y / 6}%">${esc(item.name)}</button>`;
           }).join("")}
+          ${enclosureDetails}
         </div>
         <p class="muted">${editing ? tr("Klik op de kaart om routepunten toe te voegen.", "Click the map to add waypoints.") : tr("Doorgetrokken: data · gestreept: voeding. Lengtes zijn schattingen op basis van de getekende route.", "Solid lines: data · dashed lines: power. Lengths are estimates based on the drawn route.")}</p>
       </div>
       <aside class="panel site-sidebar" aria-label="${tr("Details", "Details")}">
         <h2>${selected ? esc(selected.name) : tr("Details", "Details")}</h2>
+        ${selected?.box ? `<label>${tr("Kastnaam", "Enclosure name")}<input id="siteEnclosureName" maxlength="60" value="${esc(selected.name)}"></label>` : ""}
         ${supply ? `<p>${tr("Geschatte belasting", "Estimated load")} · ${fmt(supply.w, 1)} W · ${fmt(supply.a, 1)} A</p>` : ""}
         ${pin ? `<label>${tr("Locatie", "Location")}<select id="siteZone"><option value="">—</option>${map.zones.map(zone => `<option${zone === pin.zone ? " selected" : ""}>${esc(zone)}</option>`).join("")}</select></label>
           <button data-site-action="pin-remove">${tr("Van kaart halen", "Remove from map")}</button>` : ""}
@@ -2016,6 +2043,14 @@ function renderSite() {
           <label>${tr("Doelapparaat", "Destination device")}<select id="siteBox"><option value="">—</option>${boxOptions}</select></label>` : ""}
         ${ports.length ? `<div class="site-port-list">${ports.map(port => `<button class="site-port" data-site-action="assign" data-box="${esc(port.box)}" data-port="${port.port}" ${selectedSegment ? "" : "disabled"}>
           <b>${esc(vlabel(setup, port.box, port.port))}</b><span>${port.n} px · ${fmt(port.a, 1)} A</span>${port.why.length ? '<span title="' + esc(port.why.map(reason => reason.t).join("\n")) + '" aria-label="' + tr("Waarschuwing", "Warning") + '">⚠</span>' : ""}</button>`).join("")}</div>` : ""}
+        ${selected?.kind === "prop" && setup.psus.length ? `<label>${tr("Powerinjectievoeding", "Power injection supply")}
+          <select id="siteInjection"><option value="">—</option>${setup.psus.filter(psu => !injectionFeeds.some(feed => feed.psu === psu.id)).map(psu => `<option value="${esc(psu.id)}">${esc(psu.name)}</option>`).join("")}</select></label>
+          <button data-site-action="injection-add">${tr("Voedingspad toevoegen", "Add power feed")}</button>
+          ${injectionFeeds.map(feed => {
+            const psu = setup.psus.find(psu => psu.id === feed.psu);
+            return psu ? `<button class="small site-item" data-site-action="injection-remove" data-psu="${esc(psu.id)}">${esc(psu.name)} · ${tr("verwijderen", "remove")}</button>` : "";
+          }).join("")}
+          ${injectionFeeds.length ? `<p class="muted">${tr("Voedingspad ingetekend. De stroomverdeling is nog onbekend.", "Power feed mapped. The current split is still unknown.")}</p>` : ""}` : ""}
         ${related.map(link => `<button class="small site-item" data-site-action="route" data-link="${esc(link.id)}" aria-pressed="${link === editing}">${esc(link.a.name)} → ${esc(link.b.name)}${link.length ? ` · ${link.measured ? "" : "≈ "}${fmt(link.length, 1)} m` : ""}</button>`).join("")}
         ${editing ? `<label>${tr("Werkelijke kabellengte (m)", "Measured cable length (m)")}<input id="siteRouteLength" type="number" min="0" step="any" value="${editing.measured || ""}"></label>
           <button data-site-action="route-clear">${tr("Routepunten wissen", "Clear waypoints")}</button><button data-site-action="route-done">${tr("Klaar", "Done")}</button>` : ""}
@@ -2027,15 +2062,29 @@ function renderSite() {
 function siteClick(event) {
   const item = event.target.closest("[data-site-item]"), action = event.target.closest("[data-site-action]");
   const board = event.target.closest("#siteBoard");
+  if (!action && event.target.closest(".site-box-details")) return;
   if (!item && !action && !board) return;
   const model = siteModel();
   if (item) {
     S.siteItem = item.dataset.siteItem;
+    S.siteOpenBox = item.classList.contains("site-pin") && item.dataset.kind === "box" && S.siteOpenBox !== S.siteItem ? S.siteItem : null;
     S.siteSegment = S.siteBox = S.siteRoute = null;
     return render();
   }
   if (board && !action) return sitePlace(event, board, S.siteItem);
   const { siteAction, box, port, link } = action.dataset;
+  if (siteAction === "box-close") { S.siteOpenBox = null; return render(); }
+  if (siteAction === "injection-add") {
+    const psu = document.getElementById("siteInjection").value;
+    if (!model.setup.psus.some(supply => supply.id === psu)) return;
+    return siteEdit(model, map => {
+      if (!map.injectionFeeds) map.injectionFeeds = [];
+      if (!map.injectionFeeds.some(feed => feed.prop === S.siteItem && feed.psu === psu)) map.injectionFeeds.push({ prop: S.siteItem, psu });
+    });
+  }
+  if (siteAction === "injection-remove") return siteEdit(model, map => {
+    map.injectionFeeds = map.injectionFeeds.filter(feed => feed.prop !== S.siteItem || feed.psu !== action.dataset.psu);
+  });
   if (siteAction === "assign") {
     const segments = model.assignment?.segs.filter(segment => "prop:" + segment.prop === S.siteItem) || [];
     const segment = segments.find(segment => segment.id === S.siteSegment) || segments[0];
@@ -2047,7 +2096,7 @@ function siteClick(event) {
     if (zone && !model.map.zones.includes(zone)) return siteEdit(model, map => { map.zones.push(zone); });
   }
   if (siteAction === "pin-remove") {
-    S.siteRoute = null;
+    S.siteRoute = S.siteOpenBox = null;
     return siteEdit(model, map => { map.pins = map.pins.filter(pin => pin.id !== S.siteItem); });
   }
   if (siteAction === "route") { S.siteRoute = link === S.siteRoute ? null : link; return render(); }
@@ -2072,7 +2121,7 @@ function sitePlace(event, board, id, dragged = false) {
     return siteEdit(model, map => { siteRouteRecord(map).points.push({ x, y }); });
   }
   if (!model.items.some(item => item.id === id)) return;
-  S.siteItem = id; S.siteRoute = null;
+  S.siteItem = id; S.siteRoute = S.siteOpenBox = null;
   siteEdit(model, map => {
     const pin = map.pins.find(pin => pin.id === id);
     if (pin) Object.assign(pin, { x, y });
@@ -2108,8 +2157,22 @@ async function sitePhoto(input, model) {
 document.addEventListener("click", siteClick);
 document.addEventListener("change", event => {
   const input = event.target, id = input.id;
-  if (!["sitePhoto", "siteWidth", "siteZone", "siteSegment", "siteBox", "siteRouteLength"].includes(id)) return;
+  if (!["sitePhoto", "siteWidth", "siteZone", "siteSegment", "siteBox", "siteRouteLength", "siteEnclosureName"].includes(id) && !input.dataset?.siteExternal) return;
   const model = siteModel();
+  if (input.dataset.siteExternal) return siteEdit(model, map => {
+    const psu = input.dataset.siteExternal;
+    map.externalPower = (map.externalPower || []).filter(id => id !== psu);
+    if (input.checked) map.externalPower.push(psu);
+  });
+  if (id === "siteEnclosureName") {
+    const box = model.items.find(item => item.id === S.siteItem)?.box;
+    if (!box) return;
+    return siteEdit(model, map => {
+      const name = input.value.trim();
+      map.enclosures = (map.enclosures || []).filter(entry => entry.box !== box.id);
+      if (name && name !== box.name) map.enclosures.push({ box: box.id, name });
+    });
+  }
   if (id === "sitePhoto") return sitePhoto(input, model);
   if (id === "siteWidth") return siteEdit(model, map => { map.widthMeters = input.valueAsNumber > 0 ? input.valueAsNumber : 0; });
   if (id === "siteRouteLength") return siteEdit(model, map => { siteRouteRecord(map).lengthMeters = input.valueAsNumber > 0 ? input.valueAsNumber : 0; });
