@@ -4,6 +4,15 @@ Changes to PortPilot by version. The local release script uses the matching entr
 
 For each release, add a heading in the format `## x.y.z - YYYY-MM-DD`, followed by the changes.
 
+## Unreleased
+
+### Added
+
+- Plan physical wiring on a house photo or sketch. Place props and hardware, name locations and assign props to controller or receiver ports from the Site Plan.
+- Draw data and power routes and estimate or enter cable lengths.
+- Open controller and receiver enclosures on the map to inspect their hardware and supplies. Show external supplies separately and map power-injection feeds directly to props.
+- Set gamma per pixel port for estimated pixel current and power. Excel and PDF exports show the selected gamma.
+
 ## 1.0.7 - 2026-11-19
 
 ### Fixed
