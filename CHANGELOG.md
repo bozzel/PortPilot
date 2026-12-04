@@ -12,6 +12,12 @@ For each release, add a heading in the format `## x.y.z - YYYY-MM-DD`, followed 
 - Draw data and power routes and estimate or enter cable lengths.
 - Open controller and receiver enclosures on the map to inspect their hardware and supplies. Show external supplies separately and map power-injection feeds directly to props.
 - Set gamma per pixel port for estimated pixel current and power. Excel and PDF exports show the selected gamma.
+- Assign or move props directly on the Wiring Diagram by dragging them to a pixel port, or by selecting the prop and port.
+
+### Fixed
+
+- Import direct xLights ports with SmartRemote set to zero. Match supported Falcon F16V4/V5 smart receiver ports against the configured chain and report unmatched assignments instead of guessing the controller.
+- Fixed English text in pixel limits, hardware setup, diagrams and exports.
 
 ## 1.0.7 - 2026-11-19
 

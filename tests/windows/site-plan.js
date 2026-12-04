@@ -37,6 +37,29 @@ async function run() {
     await page.click("#tabPlan");
     await page.click('[data-act="demo"]');
     await page.click('[data-act="limlater"]');
+    const addresses = await page.evaluate(() => {
+      const setup = S.setups[S.curSetup];
+      const controller = setup.boxes.find(box => box.id === "falcon");
+      const addresses = (cascadeOnPort) => Array.from({ length: 5 }, (_, i) =>
+        xlightsStringAddress({ port: 17, smart: "1", cascade: 2, cascadeOnPort }, i));
+      return [
+        matchXLightsPort(setup, controller, xlightsStringAddress({ port: 2, smart: "0" }, 0)),
+        matchXLightsPort(setup, controller, xlightsStringAddress({ port: 17, smart: "1" }, 0)),
+        matchXLightsPort(setup, controller, xlightsStringAddress({ port: 17, smart: "2" }, 0)),
+        addresses(false), addresses(true),
+      ];
+    });
+    assert.deepEqual(addresses, [
+      { box: "falcon", port: 2 }, { box: "r1", port: 1 }, null,
+      [{port:17,remote:1},{port:18,remote:1},{port:19,remote:1},{port:20,remote:1},{port:17,remote:2}],
+      [{port:17,remote:1},{port:17,remote:2},{port:18,remote:1},{port:18,remote:2},{port:19,remote:1}],
+    ]);
+    await page.click("#tabSchema");
+    const part = page.locator(".sside .chip").first();
+    const firstPort = page.locator('[data-act="ssassign"][data-box="falcon"][data-port="1"]');
+    const segmentId = await part.getAttribute("data-seg");
+    await part.dragTo(firstPort);
+    await page.waitForFunction(id => plan().segs.some(segment => segment.id === id && segment.box === "falcon" && segment.port === 1), segmentId);
     await page.click("#tabSite");
     assert.match(await page.locator("#tabSite").innerText(), /Site Plan/);
 

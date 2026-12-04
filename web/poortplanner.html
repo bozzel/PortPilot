@@ -239,6 +239,8 @@ details>summary{cursor:pointer;font-weight:600}
 .site-port-list{max-height:220px;overflow:auto;display:grid;gap:4px}
 @media(max-width:950px){.site-workspace{grid-template-columns:155px minmax(0,1fr)}.site-workspace>aside:last-child{grid-column:1/-1}}
 @media(max-width:600px){.site-workspace{grid-template-columns:minmax(0,1fr)}.site-workspace>aside{max-height:220px}}
+[data-act="ssassign"]{cursor:pointer}
+[data-act="ssassign"].drop .schema-port-hit,[data-act="ssassign"]:focus .schema-port-hit{fill:var(--accent);opacity:.28}
 </style>
 
 <div class="top">
@@ -678,6 +680,8 @@ languageSelect.addEventListener("change", async () => {
       localStorage.setItem("pp_language", next);
     }
     language = next;
+    S.report = null;
+    document.getElementById("toast").hidden = true;
     applyLanguage();
     buildTypes();
     render();
@@ -753,6 +757,11 @@ const PIXEL_LIB = [
 ];
 const libTypes = () => PIXEL_LIB.map(t => ({ ...t, lib: true, confirmed: false }));
 function pixelSource(src) {
+  if (language === "en") {
+    if (src === "door jou ingevuld") return "Entered by you";
+    const edited = /^door jou aangepast \(standaard was ([\d.,]+) mA bij ([\d.,]+) V: (.*)\)$/.exec(src || "");
+    if (edited) return `Modified by you (default: ${edited[1]} mA at ${edited[2]} V. Source: ${pixelSource(edited[3])})`;
+  }
   const type = PIXEL_LIB.find(t => t.src === src);
   if (!type) return src;
   const data = {
@@ -775,7 +784,7 @@ const PROFILES = {
 };
 
 /* ================================================================== toestand */
-const S = { layout: null, setups: {}, plans: {}, types: [], wiz: null, cur: null, curSetup: null, tab: "plan", sel: null, open: null, filter: "alle", saveState: "", sPend: null, sSel: null,
+const S = { layout: null, setups: {}, plans: {}, types: [], wiz: null, cur: null, curSetup: null, tab: "plan", sel: null, open: null, filter: "alle", saveState: () => "", sPend: null, sSel: null,
   dl: null, confirm: null, renaming: null, pasteBox: null, settingsOpen: false, loading: true, prefs: null, rev: {} };
 const uid = () => Math.random().toString(36).slice(2, 10);
 buildTypes();
@@ -810,7 +819,7 @@ function toast(t) { const el = document.getElementById("toast"); el.textContent 
 /* ================================================================== opslag: privé per gebruiker (claude.ai), anders in deze browser.
    Alles loopt via Store, zodat een latere Windows-versie alleen deze laag hoeft te vervangen. */
 const Store = {
-  mode: "local", col: null, note: "",
+  mode: "local", col: null, note: () => "",
   async init() {
     const c = window.claude;
     if (c && c.use) {
@@ -819,7 +828,7 @@ const Store = {
       const id = user && user.id ? await user.id().catch(() => null) : null;
       if (db && id) { this.db = db; this.col = db.collection("data/users/" + id); this.mode = "db"; this.isOwner = user.isOwner ? await Promise.resolve(user.isOwner()).catch(() => false) : false; }
     }
-    if (this.mode !== "db") this.note = window.claude ? tr("Bewaard in deze browser (geen opslag op claude.ai beschikbaar)", "Saved in this browser (Claude storage is unavailable)") : tr("Voorbeeldweergave: alleen in deze browser bewaard", "Preview: saved in this browser only");
+    if (this.mode !== "db") this.note = () => window.claude ? tr("Bewaard in deze browser (geen opslag op claude.ai beschikbaar)", "Saved in this browser (Claude storage is unavailable)") : tr("Voorbeeldweergave: alleen in deze browser bewaard", "Preview: saved in this browser only");
   },
   readLocal() { try { return JSON.parse(localStorage.getItem("pp2") || "null"); } catch (e) { return null; } },
   writeLocal() { try { localStorage.setItem("pp2", JSON.stringify({ layout: S.layout, setups: S.setups, plans: S.plans, types: S.types, prefs: S.prefs, cur: S.cur })); } catch (e) { } },
@@ -846,7 +855,7 @@ const Store = {
   }
 };
 const dirty = new Set(); let saveTimer = null;
-function mark(key) { dirty.add(key); S.saveState = tr("Wijzigingen opslaan…", "Saving changes…"); updateSaveLabel(); clearTimeout(saveTimer); saveTimer = setTimeout(flush, 700); }
+function mark(key) { dirty.add(key); S.saveState = () => tr("Wijzigingen opslaan…", "Saving changes…"); updateSaveLabel(); clearTimeout(saveTimer); saveTimer = setTimeout(flush, 700); }
 function stripPlan(p) { const o = clone(p); delete o._changed; delete o._missing; return o; }
 function realDoc(k, v) {
   if (!v) return false;
@@ -878,15 +887,15 @@ async function saveKey(k) {
   if (conflict && kind === "types" && val) {                     // eigen typen: samenvoegen
     const have = new Set(S.types.map(x => x.key)); (remote.list || []).forEach(x => { if (x && x.key && !have.has(x.key)) S.types.push(x); }); buildTypes(); val.list = S.types;
   } else if (conflict && (kind === "plan" || kind === "setup")) {
-    const id = k.slice(kind.length + 1), theirs = clone(remote), hm = new Date().toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" }), wat = kind === "plan" ? "Indeling" : "Opstelling";
+    const id = k.slice(kind.length + 1), theirs = clone(remote), hm = new Date().toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" }), wat = kind === "plan" ? tr("Indeling", "Assignment") : tr("Opstelling", "Setup");
     delete theirs._rev; delete theirs._by;
     if (kind === "plan") S.plans[id] = normalizePlan(theirs); else S.setups[id] = normalizeSetup(theirs);
     S.rev[k] = rRev;
-    if (!val) return `${wat} "${theirs.name}" is intussen in een ander venster of op een ander apparaat gewijzigd en is daarom niet verwijderd. Verwijder hem opnieuw als dat de bedoeling is.`;
-    const copy = { ...val, id: uid(), name: `${val.name} (jouw versie ${hm})`, updatedAt: new Date().toISOString() };
+    if (!val) return tr(`${wat} "${theirs.name}" is intussen in een ander venster of op een ander apparaat gewijzigd en is daarom niet verwijderd. Verwijder hem opnieuw als dat de bedoeling is.`, `${wat} "${theirs.name}" changed in another window or on another device. It was kept. Delete it again if you still want to remove it.`);
+    const copy = { ...val, id: uid(), name: `${val.name} (${tr("jouw versie", "your version")} ${hm})`, updatedAt: new Date().toISOString() };
     if (kind === "plan") { S.plans[copy.id] = normalizePlan(copy); if (S.cur === id) S.cur = copy.id; } else S.setups[copy.id] = normalizeSetup(copy);
     dirty.add(kind + "-" + copy.id); flush.again = true;
-    return `${wat} "${theirs.name}" is intussen ook in een ander venster of op een ander apparaat opgeslagen. Die versie staat onder de eigen naam; jouw wijzigingen staan in "${copy.name}". Kies welke je houdt en verwijder de andere.`;
+    return tr(`${wat} "${theirs.name}" is intussen ook in een ander venster of op een ander apparaat opgeslagen. Die versie staat onder de eigen naam; jouw wijzigingen staan in "${copy.name}". Kies welke je houdt en verwijder de andere.`, `${wat} "${theirs.name}" was also saved in another window or on another device. That version retains its name. Your changes are in "${copy.name}". Choose which version to keep and delete the other.`);
   }
   if (!val) { await ref.delete(); delete S.rev[k]; return null; }
   const nr = (real ? rRev : (base || 0)) + 1;
@@ -901,17 +910,18 @@ async function flush() {
   const keys = [...dirty]; dirty.clear(); const conflicts = [];
   try {
     for (const k of keys) { const r = await saveKey(k); if (r) conflicts.push(r); }
-    S.saveState = tr("Opgeslagen ", "Saved ") + new Date().toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" });
+    const savedAt = new Date();
+    S.saveState = () => tr("Opgeslagen ", "Saved ") + savedAt.toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" });
   } catch (e) {
-    if (e && e.code === "invalid_argument") { Store.mode = "local"; Store.note = tr("Je hebt hier geen schrijfrechten; wijzigingen blijven in deze browser", "You do not have write access here. Changes are kept in this browser."); S.saveState = Store.note; }
-    else { keys.forEach(k => dirty.add(k)); S.saveState = e && e.code === "quota_exceeded" ? tr("Opslaan mislukt: opslag vol", "Could not save. Storage is full.") : tr("Opslaan mislukt, volgende wijziging probeer ik opnieuw", "Could not save. PortPilot will retry on the next change."); }
+    if (e && e.code === "invalid_argument") { Store.mode = "local"; Store.note = () => tr("Je hebt hier geen schrijfrechten; wijzigingen blijven in deze browser", "You do not have write access here. Changes are kept in this browser."); S.saveState = Store.note; }
+    else { keys.forEach(k => dirty.add(k)); S.saveState = () => e && e.code === "quota_exceeded" ? tr("Opslaan mislukt: opslag vol", "Could not save. Storage is full.") : tr("Opslaan mislukt, volgende wijziging probeer ik opnieuw", "Could not save. PortPilot will retry on the next change."); }
   }
   flush.busy = false;
   if (conflicts.length) { S.report = { title: tr("Tegelijk gewijzigd: beide versies bewaard", "Concurrent edits detected. Both versions were kept."), lines: conflicts }; Store.writeLocal(); render(); }
   updateSaveLabel();
   if (flush.again && dirty.size) { flush.again = false; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); }
 }
-function updateSaveLabel() { const el = document.getElementById("saveState"); if (el) el.textContent = S.saveState; }
+function updateSaveLabel() { const el = document.getElementById("saveState"); if (el) el.textContent = S.saveState(); }
 function touchPlan() { const p = plan(); if (!p) return; p.updatedAt = new Date().toISOString(); mark("plan-" + p.id); render(); }
 function touchSetup(su, rerender = true) { su.updatedAt = new Date().toISOString(); mark("setup-" + su.id); for (const p of Object.values(S.plans)) if (p.setupId === su.id) normalizePlan(p); if (rerender) render(); }
 
@@ -949,7 +959,7 @@ function parseLayout(xmlText, fileName) {
     const cc = m.querySelector("ControllerConnection");
     props.push({ name: m.getAttribute("name"), px, strings, type: da, x: parseFloat(m.getAttribute("WorldPosX") || "0"),
       wFixed: /flood/i.test(m.getAttribute("name")) ? 30 : 0,
-      cur: { controller: m.getAttribute("Controller") || "", port: cc ? parseInt(cc.getAttribute("Port") || "0", 10) : 0, smart: cc ? (cc.getAttribute("SmartRemote") || "") : "" } });
+      cur: { controller: m.getAttribute("Controller") || "", port: cc ? parseInt(cc.getAttribute("Port") || "0", 10) : 0, smart: cc?.getAttribute("SmartRemote") || "", cascade: Number(cc?.getAttribute("SRMaxCascade") || 1), cascadeOnPort: cc?.getAttribute("SRCascadeOnPort")?.toUpperCase() === "TRUE" } });
   }
   const pairs = props.filter(p => /\b(left|right)\b/i.test(p.name)); const xs = props.map(p => p.x);
   const cx = pairs.length >= 2 ? pairs.reduce((a, p) => a + p.x, 0) / pairs.length : (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -1027,7 +1037,7 @@ function psuRange(su, ps) {            // receiver: poort 1-4 van die receiver (
   return isCtrl(b) || !b.parent ? `${tr("poort", "ports")} ${ps.from}-${ps.to}` : `${tr("poort", "ports")} ${ps.from}-${ps.to} (${boxById(su, b.parent)?.name.split(" ")[0] || ""} ${vlabel(su, ps.box, ps.from)}-${vlabel(su, ps.box, ps.to)})`;
 }
 function rxWhere(su, b) {
-  if (!b.parent) return "niet aangesloten";
+  if (!b.parent) return tr("niet aangesloten", "disconnected");
   const c = boxById(su, b.parent), prev = b.up && b.up.after ? boxById(su, b.up.after) : null;
   return `${esc(c.name)} D${b.out}${prev ? `, achter ${esc(prev.name)}` : ""}`;
 }
@@ -1035,7 +1045,7 @@ function boxMeta(su, b) {
   if (isCtrl(b)) return `${(CTRL_TYPES[b.type] || {}).label ? esc(CTRL_TYPES[b.type].label) + " · " : ""}${(() => { const l = limitOf(b, false); return l ? `max ${l.n} px ${tr("per poort bij", "per port at")} ${fpsShort()}${l.note ? " (" + esc(l.note) + ")" : ""} · ` : ""; })()}${b.xlName ? `xLights: ${esc(b.xlName)}${b.ip ? " · " + esc(b.ip) : ""}${b.protocol ? " · " + esc(b.protocol) : ""} · ` : ""}${b.pixelPorts} ${tr("pixelpoorten", "pixel ports")}${b.srOutputs ? ` + ${b.srOutputs} ${tr("D-poorten voor receivers", "differential outputs for receivers")}` : ""} · max ${fmt(b.maxA, 1)} A ${tr("per poort", "per port")} · ${sideLabel(b.side)}`;
   const ch = b.parent && b.smart ? chainOf(su, b) : [];
   const term = b.smart && b.parent ? ` · ${tr("terminatie", "termination")} ${nextOf(su, b) ? tr("uit", "off") : tr("aan (laatste in de keten)", "on (last in chain)")}` : "";
-  return `${b.smart ? "smart" : "dumb"} receiver · ${rxWhere(su, b)}${b.parent ? `${b.smart ? `, ID ${b.sid}` : ""} · ${tr("poorten", "ports")} ${vlabel(su, b.id, 1)}-${vlabel(su, b.id, b.pixelPorts)}` : ""}${ch.length > 1 ? ` · keten van ${ch.length}` : ""}${term} · max ${fmt(b.maxA, 1)} A ${tr("per poort", "per port")} · ${sideLabel(b.side)}`;
+  return `${b.smart ? "smart" : "dumb"} receiver · ${rxWhere(su, b)}${b.parent ? `${b.smart ? `, ID ${b.sid}` : ""} · ${tr("poorten", "ports")} ${vlabel(su, b.id, 1)}-${vlabel(su, b.id, b.pixelPorts)}` : ""}${ch.length > 1 ? ` ${tr("· keten van", "· chain of")} ${ch.length}` : ""}${term} · max ${fmt(b.maxA, 1)} A ${tr("per poort", "per port")} · ${sideLabel(b.side)}`;
 }
 const WPX = su => su.volt * su.mApx / 1000;                      // ${tr("W per pixel vol wit", "W per pixel at full white")}: P = U x I
 const AMP = (su, w) => w / su.volt;                               // I = P / U
@@ -1083,7 +1093,7 @@ function normalizeSetup(su) {
 function attachRx(su, rx, up) {
   let occ = null;
   if (up && up.ctrl) {
-    const c = boxById(su, up.ctrl); if (!isCtrl(c) || up.out < 1 || up.out > (c.srOutputs || 0)) return { err: "Die controller heeft geen D-poort " + up.out + "." };
+    const c = boxById(su, up.ctrl); if (!isCtrl(c) || up.out < 1 || up.out > (c.srOutputs || 0)) return { err: tr(`Die controller heeft geen D-poort ${up.out}.`, `That controller has no differential output D${up.out}.`) };
     occ = su.boxes.find(x => isRx(x) && x !== rx && x.up && x.up.ctrl === up.ctrl && x.up.out === up.out);
   }
   if (up && up.after) {
@@ -1132,25 +1142,62 @@ function setupIssues(su) {
     if (!r.parent) out.push({ k: "info", t: (language === "en" ? `${r.name} is disconnected. Choose its D-port under Hardware Setup or Wiring Diagram.` : `${r.name} hangt nog nergens aan. Kies bij Opstelling of in het Schema op welke D-poort hij zit.`) });
     if (!su.psus.some(ps => ps.box === r.id)) out.push({ k: "warn", t: (language === "en" ? `${r.name} has no power supply. The network cable only carries data.` : `${r.name} heeft geen eigen voeding. Over de netwerkkabel gaat alleen data.`) });
   }
-  for (const c of su.boxes.filter(isCtrl)) { const f = uncovered(su, c); if (f.length && f.length < c.pixelPorts) out.push({ k: "info", t: `${c.name}: poort ${f.join(", ")} ${f.length > 1 ? "hebben" : "heeft"} geen voeding.` }); else if (f.length && c.pixelPorts) out.push({ k: "info", t: (language === "en" ? `${c.name} has no power supply yet.` : `${c.name} heeft nog geen voeding.`) }); }
+  for (const c of su.boxes.filter(isCtrl)) { const f = uncovered(su, c); if (f.length && f.length < c.pixelPorts) out.push({ k: "info", t: tr(`${c.name}: poort ${f.join(", ")} ${f.length > 1 ? "hebben" : "heeft"} geen voeding.`, `${c.name}: no power supply for ${f.length > 1 ? "ports" : "port"} ${f.join(", ")}.`) }); else if (f.length && c.pixelPorts) out.push({ k: "info", t: (language === "en" ? `${c.name} has no power supply yet.` : `${c.name} heeft nog geen voeding.`) }); }
   for (const ps of su.psus.filter(x => !x.box)) out.push({ k: "info", t: (language === "en" ? `${ps.name} is disconnected.` : `${ps.name} is nergens op aangesloten.`) });
   for (const b of su.boxes.filter(x => x.banks && x.banks.length)) {
     b.banks.forEach(bk => { const on = su.psus.filter(ps => ps.box === b.id && overlaps(ps, bk)); if (on.length > 1) out.push({ k: "bad", t: (language === "en" ? `${b.name} has one power input for ports ${bk.join("-")}, but ${on.length} power supplies are connected: ${on.map(x => x.name).join(", ")}. Disconnect one.` : `${b.name} heeft één voedingsingang voor poort ${bk.join("-")}, maar er hangen ${on.length} voedingen aan: ${on.map(x => x.name).join(", ")}. Haal er een weg.`) }); });
     su.psus.filter(ps => ps.box === b.id && !b.banks.some(bk => bk[0] === ps.from && bk[1] === ps.to)).forEach(ps => out.push({ k: "warn", t: (language === "en" ? `${ps.name} powers ports ${ps.from}–${ps.to}. The power inputs on ${b.name} are ${b.banks.map(bk => bk.join("-")).join(" en ")}.` : `${ps.name} voedt poort ${ps.from}-${ps.to}; de voedingsingangen van ${b.name} zijn ${b.banks.map(bk => bk.join("-")).join(" en ")}.`) }));
   }
   for (const b of su.boxes.filter(x => !(x.banks && x.banks.length))) { const dbl = []; for (let i = 1; i <= b.pixelPorts; i++) if (su.psus.filter(ps => ps.box === b.id && i >= ps.from && i <= ps.to).length > 1) dbl.push(i);
-    if (dbl.length) out.push({ k: "warn", t: `${b.name}: poort ${dbl.length > 3 ? dbl[0] + "-" + dbl.at(-1) : dbl.join(", ")} ${dbl.length > 1 ? "worden" : "wordt"} door meer dan één voeding gevoed. Klopt het bereik van de voedingen?` }); }
+    if (dbl.length) {
+      const ports = dbl.length > 3 ? dbl[0] + "-" + dbl.at(-1) : dbl.join(", ");
+      out.push({ k: "warn", t: tr(
+        `${b.name}: poort ${ports} ${dbl.length > 1 ? "worden" : "wordt"} door meer dan één voeding gevoed. Klopt het bereik van de voedingen?`,
+        `${b.name}: multiple power supplies feed ${dbl.length > 1 ? "ports" : "port"} ${ports}. Check the power supply ranges.`) });
+    } }
   return out;
 }
 
 /* ================================================================== indelingen */
+function xlightsStringAddress(cur, index) {
+  const id = String(cur.smart ?? "").trim().toUpperCase();
+  const remote = /^[A-Z]$/.test(id) ? id.charCodeAt(0) - 64 : Number(id);
+  const cascade = cur.cascade ?? 1;
+  if (!Number.isInteger(cur.port) || cur.port < 1 || !Number.isInteger(remote) || remote < 0 || remote > 26) return null;
+  if (!remote) return { port: cur.port + index, remote: 0 };
+  if (!Number.isInteger(cascade) || cascade < 1 || cascade > 26) return null;
+  if (cur.cascadeOnPort) return { port: cur.port + Math.floor(index / cascade), remote: remote + index % cascade };
+  const group = Math.floor((cur.port - 1) / 4) * 4;
+  const offset = (cur.port - 1) % 4 + index;
+  return { port: group + Math.floor(offset / (4 * cascade)) * 4 + offset % 4 + 1, remote: remote + Math.floor(offset / 4) % cascade };
+}
+function matchXLightsPort(su, controller, address) {
+  if (!controller || !address) return null;
+  const { port, remote } = address;
+  if (!remote) return port <= controller.pixelPorts ? { box: controller.id, port } : null;
+  if (!["F16V4", "F16V5"].includes(controller.type) || controller.pixelPorts !== 16 || controller.rxPortsPerOut !== 4 || remote > 26) return null;
+  const candidates = su.boxes.filter(box => isRx(box) && box.smart && box.parent === controller.id && box.out <= controller.srOutputs &&
+    box.sid === String.fromCharCode(64 + remote) && port > rxBase(su, box) && port <= rxBase(su, box) + Math.min(4, box.pixelPorts));
+  return candidates.length === 1 ? { box: candidates[0].id, port: port - rxBase(su, candidates[0]) } : null;
+}
 function newPlan(name, setupId, fromLayout) {
   const p = { id: uid(), name, setupId, updatedAt: new Date().toISOString(), settings: Object.assign(clone(DEFAULT_PLAN_SETTINGS), myLimits()), segs: [], notes: {}, fixedW: {}, portBright: {} };
   const su = S.setups[setupId];
   if (fromLayout && S.layout && su) {
-    for (const pr of S.layout.props) { const main = su.boxes.find(b => isCtrl(b) && b.xlName && pr.cur && b.xlName === pr.cur.controller) || su.boxes.find(isCtrl); if (main && pr.cur && pr.cur.port > 0 && pr.cur.controller && !pr.cur.smart) {
-      let from = 1; pr.strings.forEach((n, i) => { p.segs.push({ id: uid(), prop: pr.name, from, count: n, box: main.id, port: pr.cur.port + i, order: 0, locked: false }); from += n; });
-    } }
+    for (const pr of S.layout.props) {
+      if (!pr.cur?.controller || pr.cur.port < 1) continue;
+      const candidates = su.boxes.filter(box => isCtrl(box) && (box.xlName || box.name) === pr.cur.controller);
+      const controller = candidates.length === 1 ? candidates[0] : null;
+      let from = 1;
+      pr.strings.forEach((count, index) => {
+        const address = xlightsStringAddress(pr.cur, index), target = matchXLightsPort(su, controller, address);
+        const order = target ? p.segs.filter(segment => segment.box === target.box && segment.port === target.port).length : 0;
+        const segment = { id: uid(), prop: pr.name, from, count, box: target?.box ?? null, port: target?.port ?? null, order, locked: false };
+        if (!target) segment.unresolvedXLights = { controller: pr.cur.controller, port: address?.port ?? pr.cur.port, remote: address?.remote ?? 0 };
+        p.segs.push(segment);
+        from += count;
+      });
+    }
   }
   return normalizePlan(p);
 }
@@ -1186,7 +1233,7 @@ function propPower(su, pr) {
   const t = prof && prof !== "default" ? pxTypeOf(su, prof) : def;
   return { prof: prof && prof !== "default" ? t.id : "default", type: t, wpx: typeW(t), volt: t.volt, src: t.src, est: typeEst(t) };
 }
-const profLabel = (su, pw) => pw.inc ? (pw.prof === "fixed" ? tr("vast vermogen, W onbekend", "fixed power, wattage unknown") : (language === "en" ? `floodlight? ${pw.fixed} W, unconfirmed` : `flood? ${pw.fixed} W, niet bevestigd`)) : pw.fixed !== undefined ? `${tr("vast", "fixed")} ${pw.fixed} W` : `${pw.type.name} (${pw.type.mA} mA, ${pw.type.volt} V)${pw.prof === "default" ? ", standaard" : ""}${pw.est ? ", schatting" : ""}`;
+const profLabel = (su, pw) => pw.inc ? (pw.prof === "fixed" ? tr("vast vermogen, W onbekend", "fixed power, wattage unknown") : (language === "en" ? `floodlight? ${pw.fixed} W, unconfirmed` : `flood? ${pw.fixed} W, niet bevestigd`)) : pw.fixed !== undefined ? `${tr("vast", "fixed")} ${pw.fixed} W` : `${pw.type.name} (${pw.type.mA} mA, ${pw.type.volt} V)${pw.prof === "default" ? tr(", standaard", ", default") : ""}${pw.est ? tr(", schatting", ", estimated") : ""}`;
 function segVolt(p, s) { const su = setupOf(p), pr = propOf(s.prop); return su ? (pr ? propPower(su, pr).volt : su.volt) : 12; }
 function segAmp(p, s) { return segWatt(p, s) / (segVolt(p, s) || 12); }   // I = P / U, met de spanning van de pixels van die prop
 const PORT_GAMMAS = [2, 2.3, 2.5, 2.8, 3];
@@ -1230,7 +1277,7 @@ function exportPlan(p, su, pr) {
 function level(p, n) { const st = p.settings; return n === 0 ? "empty" : n <= st.greenMax ? "ok" : n <= st.orangeMax ? "warn" : "bad"; }
 function wcol(pct) { return pct <= 0 ? "transparent" : pct <= 80 ? "var(--ok)" : pct <= 90 ? "var(--yel)" : "var(--bad)"; }
 function segLabel(p, s) { const parts = p.segs.filter(x => x.prop === s.prop).sort((a, b) => a.from - b.from); return parts.length > 1 ? `${s.prop} (${parts.indexOf(s) + 1}/${parts.length})` : s.prop; }
-function portName(su, box, port) { const b = boxById(su, box); if (!b) return "poort " + port; return isCtrl(b) ? `${b.name} ${tr("poort", "port")} ${port}` : b.parent ? `${b.name} ${tr("poort", "port")} ${port} (${vlabel(su, box, port)})` : (language === "en" ? `${b.name} port ${port} (disconnected)` : `${b.name} ${tr("poort", "port")} ${port} (niet aangesloten)`); }
+function portName(su, box, port) { const b = boxById(su, box); if (!b) return tr("poort", "port") + " " + port; return isCtrl(b) ? `${b.name} ${tr("poort", "port")} ${port}` : b.parent ? `${b.name} ${tr("poort", "port")} ${port} (${vlabel(su, box, port)})` : (language === "en" ? `${b.name} port ${port} (disconnected)` : `${b.name} ${tr("poort", "port")} ${port} (niet aangesloten)`); }
 function shortWhere(su, s) { const b = boxById(su, s.box); if (!b) return ""; return isCtrl(b) ? (b.name.split(" ")[0][0] || "C") + s.port : b.parent ? vlabel(su, s.box, s.port) : b.name + ":" + s.port; }
 function poolMembers(su, box, port) { const k = poolKey(su, box, port), out = []; for (const b of su.boxes) for (let i = 1; i <= b.pixelPorts; i++) if ((b.id === box && i === port) || (isRx(b) && poolKey(su, b.id, i) === k && k.split(":").length === 3)) out.push({ box: b.id, port: i }); return out; }
 
@@ -1254,11 +1301,12 @@ function applySplit(propName, parts) {
     const run = (st, first) => { if (st < 1 || st + k - 1 > b.pixelPorts) return false; for (let j = first ? 1 : 0; j < k; j++) if (!free.has(st + j)) return false; return true; };
     let st = run(home.port, true) ? home.port : null;
     if (st === null) for (let i = 1; i <= b.pixelPorts && st === null; i++) if (run(i, false)) st = i;
-    if (st !== null) { made.forEach((s, j) => { s.box = home.box; s.port = st + j; s.order = j === 0 && st === home.port ? home.order : 0; }); if (st !== home.port) moved = ` op ${vlabel(setupOf(p), home.box, st)}-${vlabel(setupOf(p), home.box, st + k - 1)}, want de poorten na ${vlabel(setupOf(p), home.box, home.port)} zijn bezet`; }
+    if (st !== null) { made.forEach((s, j) => { s.box = home.box; s.port = st + j; s.order = j === 0 && st === home.port ? home.order : 0; }); if (st !== home.port) moved = tr(` op ${vlabel(setupOf(p), home.box, st)}-${vlabel(setupOf(p), home.box, st + k - 1)}, want de poorten na ${vlabel(setupOf(p), home.box, home.port)} zijn bezet`,
+        ` on ports ${vlabel(setupOf(p), home.box, st)}-${vlabel(setupOf(p), home.box, st + k - 1)} because the ports after ${vlabel(setupOf(p), home.box, home.port)} are occupied`); }
     else { made[0].box = home.box; made[0].port = home.port; made[0].order = home.order;
       const fp = [...free].sort((x, y) => x - y), ports = fp.filter(i => i > home.port).concat(fp.filter(i => i < home.port));
       for (let i = 1; i < made.length; i++) if (ports.length) { made[i].box = home.box; made[i].port = ports.shift(); }
-      moved = "; er zijn geen opeenvolgende vrije poorten, zie de melding"; }
+      moved = tr("; er zijn geen opeenvolgende vrije poorten, zie de melding", "; no consecutive ports are free. See the warning."); }
   }
   touchPlan(); toast((language === "en" ? `${propName} split into ${parts.join(" + ")} pixels${moved}` : `${propName} gesplitst in ${parts.join(" + ")} pixels${moved}`));
 }
@@ -1272,7 +1320,7 @@ function mergeProp(propName) {
 /* ---------- voorstel maken */
 function autoPropose() {
   const base = plan(), su = setupOf(base);
-  const p = normalizePlan({ ...clone(base), id: uid(), name: "Voorstel " + new Date().toLocaleString(tr("nl-NL", "en-GB"), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), updatedAt: new Date().toISOString() });
+  const p = normalizePlan({ ...clone(base), id: uid(), name: tr("Voorstel", "Proposal") + " " + new Date().toLocaleString(tr("nl-NL", "en-GB"), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), updatedAt: new Date().toISOString() });
   const st = p.settings, bs = boxesOf(su);
   const locked = p.segs.filter(s => s.locked && s.box), lockedProps = new Set(locked.map(s => s.prop));
   p.segs = locked.slice(); const todo = [];
@@ -1371,17 +1419,26 @@ function analyse(p) {
           xl: single.strings.length === 1 ? (language === "en" ? `${single.name} currently has one string in xLights. In Layout, set the number of strings to match the number of parts, using Custom Strings and the start nodes in the proposal.` : `In xLights heeft ${single.name} nu 1 string; geef het model evenveel strings als delen (Custom Strings, met de startnodes uit het voorstel). Dat pas je zelf aan in de layout.`) : "" });
       } else if (segs.length) {
         const tooMuch = n - st.greenMax, cand = segs.slice().sort((a, b2) => a.count - b2.count).find(s => s.count >= tooMuch) || segs.slice().sort((a, b2) => b2.count - a.count)[0];
-        issues.push({ k: "bad", t: (language === "en" ? `Personal limit: ${nm} has ${n} pixels. To balance the load, move ${segLabel(p, cand)} (${cand.count}) to another port${segs.length === 1 ? " of splits hem verder" : ""}.` : `Eigen grens: ${nm} heeft ${n} pixels. Power balance aangeraden: zet ${segLabel(p, cand)} (${cand.count}) op een andere poort${segs.length === 1 ? " of splits hem verder" : ""}.`), move: cand.id });
+        issues.push({ k: "bad", t: (language === "en" ? `Personal limit: ${nm} has ${n} pixels. To balance the load, move ${segLabel(p, cand)} (${cand.count}) to another port${segs.length === 1 ? " or split it further" : ""}.` : `Eigen grens: ${nm} heeft ${n} pixels. Power balance aangeraden: zet ${segLabel(p, cand)} (${cand.count}) op een andere poort${segs.length === 1 ? " of splits hem verder" : ""}.`), move: cand.id });
       }
     } else if (n > st.greenMax) issues.push({ k: "warn", t: (language === "en" ? `Personal limit: ${nm} has ${n} pixels, above ${st.greenMax}. Consider balancing the load.` : `Eigen grens: ${nm} heeft ${n} pixels, boven ${st.greenMax}. Power balance aangeraden.`) });
   }
   for (const P of ports) {                                               // stroom: per fysieke poort
     const b = boxById(su, P.box), wp = P.wp, nm = portName(su, P.box, P.port);
-    if (wp > 90) issues.push({ k: "bad", t: (language === "en" ? `Current limit: ${nm} draws ${fmt(P.w, 1)} W at ${fmt(P.a, 2)} A, or ${fmt(wp, 0)}% of the ${fmt(b.maxA, 1)} A per-port limit.` : `Stroomgrens: ${nm} trekt ${fmt(P.w, 1)} W = ${fmt(P.a, 2)} A, ${fmt(wp, 0)} % van ${fmt(b.maxA, 1)} A per poort.`) });
-    else if (wp > 80) issues.push({ k: "yel", t: `Stroomgrens: ${nm} trekt ${fmt(P.w, 1)} W = ${fmt(P.a, 2)} A, ${fmt(wp, 0)} % van ${fmt(b.maxA, 1)} A per poort.` });
-    if (P.volts.length > 1) issues.push({ k: "bad", t: (language === "en" ? `Voltage mismatch: ${nm} mixes ${P.volts.join(" V- en ")} V pixels (${P.segs.map(s => `${segLabel(p, s)}: ${segVolt(p, s)} V`).join(", ")}). Move them to separate ports with matching power supplies.` : `Spanning: op ${nm} zitten ${P.volts.join(" V- en ")} V-pixels samen (${P.segs.map(s => `${segLabel(p, s)}: ${segVolt(p, s)} V`).join(", ")}). Dat kan niet op één poort; zet ze op aparte poorten met de goede voeding.`) });
+    if (wp > 80) issues.push({ k: wp > 90 ? "bad" : "yel", t: tr(
+      `Stroomgrens: ${nm} trekt ${fmt(P.w, 1)} W = ${fmt(P.a, 2)} A, ${fmt(wp, 0)} % van ${fmt(b.maxA, 1)} A per poort.`,
+      `Current limit: ${nm} draws ${fmt(P.w, 1)} W at ${fmt(P.a, 2)} A, or ${fmt(wp, 0)}% of the ${fmt(b.maxA, 1)} A per-port limit.`) });
+    if (P.volts.length > 1) issues.push({ k: "bad", t: (language === "en" ? `Voltage mismatch: ${nm} mixes ${P.volts.join(" V and ")} V pixels (${P.segs.map(s => `${segLabel(p, s)}: ${segVolt(p, s)} V`).join(", ")}). Move them to separate ports with matching power supplies.` : `Spanning: op ${nm} zitten ${P.volts.join(" V- en ")} V-pixels samen (${P.segs.map(s => `${segLabel(p, s)}: ${segVolt(p, s)} V`).join(", ")}). Dat kan niet op één poort; zet ze op aparte poorten met de goede voeding.`) });
   }
   const loose = p.segs.filter(s => !s.box);
+  const unresolved = loose.filter(segment => segment.unresolvedXLights);
+  if (unresolved.length) {
+    const labels = unresolved.map(segment => {
+      const { controller, port, remote } = segment.unresolvedXLights;
+      return segLabel(p, segment) + " (" + controller + " · " + port + (remote >= 1 && remote <= 26 ? String.fromCharCode(64 + remote) : "") + ")";
+    });
+    issues.push({ k: "warn", t: tr("xLights-poorten niet toegewezen. Controleer de controller en receiverketen in de opstelling: ", "Unmatched xLights ports. Check the controller and receiver chain in Hardware Setup: ") + labels.join(", ") });
+  }
   if (loose.length) issues.push({ k: "info", t: (language === "en" ? `${loose.length} props or parts are unassigned: ${loose.map(s => segLabel(p, s)).join(", ")}.` : `${loose.length} prop(s)/delen nog zonder poort: ${loose.map(s => segLabel(p, s)).join(", ")}.`) });
   const strDiff = [];
   for (const pr of (S.layout ? S.layout.props : [])) {          // past de verdeling als één xLights-model?
@@ -1391,7 +1448,7 @@ function analyse(p) {
   }
   if (strDiff.length) issues.push({ k: "info", t: (language === "en" ? `String count differs from xLights. Update these models when applying the assignment: ${strDiff.join("; ")}.` : `Aantal strings anders dan nu in xLights; pas het model aan bij het overnemen: ${strDiff.join("; ")}.`) });
   for (const pr of (S.layout ? S.layout.props : [])) { if (!p.segs.some(s => s.prop === pr.name && s.box)) continue; const pw = propPower(su, pr);
-    if (pw.inc) issues.push({ k: "warn", t: (language === "en" ? `Incomplete power calculation: ${pr.name}. ${pw.prof === "fixed" ? "Vul het vaste vermogen in" : `De naam bevat "flood"; PortPilot rekent voorlopig met ${pr.wFixed} W. Bevestig het apparaat en het vermogen`} in the prop details.` : `Vermogen onvolledig: ${pr.name}. ${pw.prof === "fixed" ? "Vul het vaste vermogen in" : `De naam bevat "flood"; PortPilot rekent voorlopig met ${pr.wFixed} W. Bevestig het apparaat en het vermogen`} bij de prop (klik op de naam).`), prop: pr.name });
+    if (pw.inc) issues.push({ k: "warn", t: (language === "en" ? `Incomplete power calculation: ${pr.name}. ${pw.prof === "fixed" ? "Enter the fixed power rating" : `The name contains "flood". PortPilot estimates ${pr.wFixed} W. Confirm the device type and power rating`} in the prop details.` : `Vermogen onvolledig: ${pr.name}. ${pw.prof === "fixed" ? "Vul het vaste vermogen in" : `De naam bevat "flood"; PortPilot rekent voorlopig met ${pr.wFixed} W. Bevestig het apparaat en het vermogen`} bij de prop (klik op de naam).`), prop: pr.name });
   }
   { const est = [...new Set(p.segs.filter(s => s.box && propOf(s.prop)).map(s => propPower(su, propOf(s.prop))).filter(x => x.est && x.type).map(x => x.type.name))];
     if (est.length) issues.push({ k: "info", t: (language === "en" ? `Power is estimated for pixel type ${est.join(", ")}. Verify its rating under Hardware Setup → Pixel Types.` : `Vermogen is een schatting voor pixeltype ${est.join(", ")}: geen fabrieksopgave of nog niet als gecontroleerd aangevinkt (Opstelling, Pixeltypes).`) }); }
@@ -1434,12 +1491,13 @@ function barHtml(p, n) {
 }
 function wattBarHtml(su, b, w, a) {
   const mx = b.maxA || 1, pctA = a / mx * 100, top = Math.max(mx, a) * 1.05, pos = v => (v / top * 100).toFixed(2) + "%";
-  return `<div class="bar" title="${fmt(w, 1)} W = ${fmt(a, 2)} A, ${fmt(pctA, 0)} % van ${fmt(b.maxA, 1)} A per poort"><i style="width:${pos(a)};background:${wcol(pctA)}"></i><b style="left:${pos(mx * .8)}"></b><b style="left:${pos(mx * .9)}"></b><b style="left:${pos(mx)};opacity:1"></b></div>`;
+  return `<div class="bar" title="${fmt(w, 1)} W = ${fmt(a, 2)} A, ${fmt(pctA, 0)} ${tr("% van", "% of")} ${fmt(b.maxA, 1)} A ${tr("per poort", "per port")}"><i style="width:${pos(a)};background:${wcol(pctA)}"></i><b style="left:${pos(mx * .8)}"></b><b style="left:${pos(mx * .9)}"></b><b style="left:${pos(mx)};opacity:1"></b></div>`;
 }
 function chip(p, s, inPort) {
+  const lockLabel = s.locked ? tr("Ontgrendelen", "Unlock") : tr("Vergrendelen", "Lock");
   return `<span class="chip${S.sel === s.id ? " sel" : ""}" draggable="true" data-seg="${s.id}" tabindex="0" title="${esc(s.prop)}: node ${s.from}-${s.from + s.count - 1}">
-    ${s.locked ? `<span class="lock" title="${tr("vergrendeld voor Voorstel maken", "Locked for Generate proposal")}">🔒</span>` : ""}<span class="nm">${inPort ? esc(segLabel(p, s)) : "⠿ " + (p.segs.filter(x => x.prop === s.prop).length > 1 ? "deel " + esc(segLabel(p, s).slice(s.prop.length).trim()) : "slepen")}</span><span class="n">${s.count}</span>
-    ${inPort ? `<button data-act="up" data-seg="${s.id}" title="${tr("eerder in de keten", "Move earlier in the chain")}" aria-label="${tr("eerder", "Earlier")}">↑</button><button data-act="down" data-seg="${s.id}" title="${tr("later in de keten", "Move later in the chain")}" aria-label="${tr("later", "Later")}">↓</button><button data-act="lock" data-seg="${s.id}" title="${s.locked ? "ontgrendelen" : "vergrendelen"}" aria-label="${tr("vergrendelen", "Lock")}">${s.locked ? "◉" : "○"}</button><button data-act="unassign" data-seg="${s.id}" title="${tr("van de poort halen", "Unassign from port")}" aria-label="${tr("van de poort halen", "Unassign from port")}">×</button>` : ""}
+    ${s.locked ? `<span class="lock" title="${tr("vergrendeld voor Voorstel maken", "Locked for Generate proposal")}">🔒</span>` : ""}<span class="nm">${inPort ? esc(segLabel(p, s)) : "⠿ " + (p.segs.filter(x => x.prop === s.prop).length > 1 ? tr("deel", "Part") + " " + esc(segLabel(p, s).slice(s.prop.length).trim()) : tr("slepen", "Drag"))}</span><span class="n">${s.count}</span>
+    ${inPort ? `<button data-act="up" data-seg="${s.id}" title="${tr("eerder in de keten", "Move earlier in the chain")}" aria-label="${tr("eerder", "Earlier")}">↑</button><button data-act="down" data-seg="${s.id}" title="${tr("later in de keten", "Move later in the chain")}" aria-label="${tr("later", "Later")}">↓</button><button data-act="lock" data-seg="${s.id}" title="${lockLabel}" aria-label="${lockLabel}">${s.locked ? "◉" : "○"}</button><button data-act="unassign" data-seg="${s.id}" title="${tr("van de poort halen", "Unassign from port")}" aria-label="${tr("van de poort halen", "Unassign from port")}">×</button>` : ""}
   </span>`;
 }
 function render() {
@@ -1484,7 +1542,7 @@ function guideHtml() {
 }
 function demoLayout() {               // fictieve voorbeeldprops, duidelijk als voorbeeld gemarkeerd
   const P = (name, px, strings, f) => ({ name, px, strings, type: "Voorbeeld", x: f * 1000, f, side: f < .4 ? "links" : f > .6 ? "rechts" : "midden", wFixed: 0, cur: { controller: "", port: 0, smart: "" } });
-  return { demo: true, source: "voorbeeld (geen echte layout)", importedAt: new Date().toISOString(), props: [
+  return { demo: true, source: tr("voorbeeld (geen echte layout)", "example (sample layout)"), importedAt: new Date().toISOString(), props: [
     P(tr("Voorbeeld - Boog links 1", "Example - Left arch 1"), 100, [100], .1), P(tr("Voorbeeld - Boog links 2", "Example - Left arch 2"), 100, [100], .18), P(tr("Voorbeeld - Spinner links", "Example - Left spinner"), 600, [300, 300], .25),
     P(tr("Voorbeeld - Dakrand", "Example - Roofline"), 450, [450], .5), P(tr("Voorbeeld - Megatree", "Example - Mega tree"), 1600, Array(16).fill(100), .5), P(tr("Voorbeeld - Ster", "Example - Star"), 300, [300], .52),
     P(tr("Voorbeeld - Spinner rechts", "Example - Right spinner"), 600, [300, 300], .75), P(tr("Voorbeeld - Boog rechts 1", "Example - Right arch 1"), 100, [100], .82), P(tr("Voorbeeld - Boog rechts 2", "Example - Right arch 2"), 100, [100], .9),
@@ -1493,7 +1551,7 @@ function demoLayout() {               // fictieve voorbeeldprops, duidelijk als 
 /* ---------- nieuwe opstelling (de huidige blijft bewaard) */
 function parseNetworks(xmlText) {
   const doc = new DOMParser().parseFromString(xmlText, "application/xml");
-  if (doc.querySelector("parsererror")) throw new Error("Dit bestand is geen geldige XML.");
+  if (doc.querySelector("parsererror")) throw new Error(tr("Dit bestand is geen geldige XML.", "This is not a valid XML file."));
   const cs = [...doc.querySelectorAll("Networks > Controller")];
   if (!cs.length) throw new Error(doc.querySelector("models") ? tr("Dit is xlights_rgbeffects.xml (je layout); die lees je in bij stap 2. Hier is xlights_networks.xml nodig.", "This is your layout, which you import in step 2. Select xlights_networks.xml here.") : tr("Geen controllers gevonden. Kies xlights_networks.xml uit je showmap.", "No controllers found. Choose xlights_networks.xml from your show folder."));
   return cs.map(c => ({ name: c.getAttribute("Name") || "Controller", type: c.getAttribute("Type") || "Ethernet", vendor: c.getAttribute("Vendor") || "", model: c.getAttribute("Model") || "", variant: c.getAttribute("Variant") || "",
@@ -1512,7 +1570,7 @@ function planNote(su) {
 function createSetup(mode, name, nets, copyHw) {
   const cur = S.setups[S.curSetup], now = new Date().toISOString(); let su; const lines = [];
   if (mode === "copy" && cur) su = clone(cur); else if (mode === "demo") su = defaultSetup(); else su = { boxes: [], psus: [] };
-  Object.assign(su, { id: uid(), name: name || (mode === "demo" ? "Voorbeeld" : mode === "net" ? "Mijn show" : "Nieuwe opstelling"), updatedAt: now }); if (mode !== "copy") su.pos = {};
+  Object.assign(su, { id: uid(), name: name || (mode === "demo" ? tr("Voorbeeld", "Example") : mode === "net" ? tr("Mijn show", "My show") : tr("Nieuwe opstelling", "New setup")), updatedAt: now }); if (mode !== "copy") su.pos = {};
   if (mode === "net") {
     const use = netUse(nets), unknown = use.filter(n => !typeKeyFor(n)).map(n => n.name);
     use.forEach(n => su.boxes.push(ctrlFromNet(n)));
@@ -1538,7 +1596,7 @@ function createSetup(mode, name, nets, copyHw) {
   if ((mode === "net" && !(copyHw && cur)) || mode === "empty") lines.push(tr("Zelf aanvullen: je receivers (waar ze aan hangen) en je voedingen (op welke ingang). Dat doe je op het tabblad Opstelling of in het Schema.", "Add receivers and power supplies with their connections under Hardware Setup or Wiring Diagram."));
   lines.push(planNote(su));
   S.newSetup = null; S.netAsk = false; S.guideOpen = true; UI.guideHidden = false; saveUI();
-  S.tab = S.tab === "plan" ? "setup" : S.tab; S.report = { title: `Opstelling "${su.name}" gemaakt`, lines }; render();
+  S.tab = S.tab === "plan" ? "setup" : S.tab; S.report = { title: tr(`Opstelling "${su.name}" gemaakt`, `Created setup "${su.name}"`), lines }; render();
 }
 function updateFromNetworks(su, nets) {
   const use = netUse(nets), upd = [], add = [], lines = [];
@@ -1551,16 +1609,16 @@ function updateFromNetworks(su, nets) {
   const gone = su.boxes.filter(x => isCtrl(x) && x.xlName && !use.some(n => n.name === x.xlName)).map(x => x.name);
   const unknown = use.filter(n => !typeKeyFor(n)).map(n => n.name);
   if (upd.length) lines.push((language === "en" ? `Matched and updated (IP and protocol): ${upd.join("; ")}.` : `Gekoppeld en bijgewerkt (IP, protocol): ${upd.join("; ")}.`));
-  if (add.length) lines.push(`Toegevoegd: ${add.join("; ")}.`);
-  if (!upd.length && !add.length) lines.push("Er stonden geen actieve ethernet-controllers in dit bestand.");
-  if (unknown.length) lines.push(`Nog niet in de bibliotheek: ${unknown.join(", ")}. Vul daar zelf het aantal poorten in.`);
+  if (add.length) lines.push(`${tr("Toegevoegd:", "Added:")} ${add.join("; ")}.`);
+  if (!upd.length && !add.length) lines.push(tr("Er stonden geen actieve ethernet-controllers in dit bestand.", "No active Ethernet controllers were found in this file."));
+  if (unknown.length) lines.push(tr(`Nog niet in de bibliotheek: ${unknown.join(", ")}. Vul daar zelf het aantal poorten in.`, `Not in the library: ${unknown.join(", ")}. Enter the number of ports manually.`));
   if (gone.length) lines.push((language === "en" ? `Missing from xLights: ${gone.join(", ")}. These were kept. Delete them if they are no longer in use.` : `Niet meer in xLights: ${gone.join(", ")}. Die laat ik staan; verwijder ze zelf als ze echt weg zijn.`));
   lines.push(tr("Niet veranderd: je receivers, voedingen en indelingen.", "Your receivers, power supplies and assignments were kept."));
   normalizeSetup(su); S.netAsk = false; S.report = { title: (language === "en" ? `Imported xlights_networks.xml into setup "${su.name}"` : `xlights_networks.xml ingelezen in opstelling "${su.name}"`), lines }; touchSetup(su);
 }
 function ctxHtml() {                 // "Je werkt in": opstelling + indeling, voor alle tabbladen
   const ps = plansOf(S.curSetup);
-  return `<div class="ctx"><div class="ctxhead"><span>${tr("Je werkt in", "You are working in")}</span><span class="save" id="saveState">${esc(S.saveState)}</span></div>
+  return `<div class="ctx"><div class="ctxhead"><span>${tr("Je werkt in", "You are working in")}</span><span class="save" id="saveState">${esc(S.saveState())}</span></div>
     <div class="ctxrow">${selectBar("setup", Object.values(S.setups), S.curSetup)}</div>
     <div class="ctxrow">${ps.length ? selectBar("plan", ps, S.cur) : `<label>${tr("Indeling", "Port Assignment")}</label><span class="hint">${tr("nog geen indeling op deze opstelling", "no assignments for this setup yet")}</span>${S.layout ? `<button class="small primary" data-act="planfromlayout">${tr("Maken met de poorten uit xLights", "Create from xLights ports")}</button>` : `<span class="hint">${tr("· lees eerst je layout in", "· import your layout first")}</span>`}`}</div></div>`;
 }
@@ -1587,9 +1645,9 @@ function wizHtml() {
   const w = S.wiz, t = CTRL_TYPES[w.key] || CTRL_TYPES.CUSTOM_CTRL, sp = w.spec;
   const groups = {}; for (const [k, v] of Object.entries(CTRL_TYPES)) if (v.kind === "controller") { const g = v.custom ? tr("Zelf invullen", "Enter manually") : v.own ? tr("Mijn eigen typen", "My custom types") : v.vendor; (groups[g] = groups[g] || []).push([k, v]); }
   const sel = `<select id="wz_key" data-act="wizkey">${Object.entries(groups).map(([g, l]) => `<optgroup label="${esc(g)}">${l.map(([k, v]) => `<option value="${k}"${k === w.key ? " selected" : ""}>${esc(v.label)}</option>`).join("")}</optgroup>`).join("")}</select>`;
-  const steps = [tr("Type kiezen", "Choose type"), tr("Gegevens controleren", "Review specifications"), "Voedingen"].map((x, i) => `<span class="${w.step === i + 1 ? "on" : ""}">${i + 1}. ${x}</span>`).join("");
-  const specList = `<ul class="wzspec"><li>${t.pixelPorts ?? "?"} pixelpoorten${t.maxPx40 || t.maxPx ? `, max. ${t.maxPx40 || "?"} px per poort bij 40 fps / ${t.maxPx || "?"} bij 20 fps` : ""}</li><li>${t.srOutputs ? `${t.srOutputs} D-poorten voor receivers, ${t.rxPortsPerOut || 4} poorten per receiver` : tr("geen receiverpoorten", "no receiver ports")}</li>
-    <li>${t.banks && t.banks.length ? `${t.banks.length} voedingsingangen: ${t.banks.map(x => x[0] === x[1] ? x[0] : x.join("-")).join(", ")}` : tr("voedingsingangen: zelf in te stellen", "power inputs: configurable")}</li><li>max. ${t.maxA || DEFAULT_MAXA} A per poort${t.volt ? ` · ${esc(t.volt)}` : ""}</li></ul>
+  const steps = [tr("Type kiezen", "Choose type"), tr("Gegevens controleren", "Review specifications"), tr("Voedingen", "Power supplies")].map((x, i) => `<span class="${w.step === i + 1 ? "on" : ""}">${i + 1}. ${x}</span>`).join("");
+  const specList = `<ul class="wzspec"><li>${t.pixelPorts ?? "?"} ${tr("pixelpoorten", "pixel ports")}${t.maxPx40 || t.maxPx ? `, max. ${t.maxPx40 || "?"} ${tr("px per poort bij 40 fps", "px per port at 40 fps")} / ${t.maxPx || "?"} ${tr("bij 20 fps", "at 20 fps")}` : ""}</li><li>${t.srOutputs ? `${t.srOutputs} ${tr("D-poorten voor receivers", "differential outputs for receivers")}, ${t.rxPortsPerOut || 4} ${tr("poorten per receiver", "ports per receiver")}` : tr("geen receiverpoorten", "no receiver ports")}</li>
+    <li>${t.banks && t.banks.length ? `${t.banks.length} ${tr("voedingsingangen:", "power inputs:")} ${t.banks.map(x => x[0] === x[1] ? x[0] : x.join("-")).join(", ")}` : tr("voedingsingangen: zelf in te stellen", "power inputs: configurable")}</li><li>max. ${t.maxA || DEFAULT_MAXA} A ${tr("per poort", "per port")}${t.volt ? ` · ${esc(t.volt)}` : ""}</li></ul>
     ${t.note ? `<p class="hint">${esc(t.note)}</p>` : ""}${t.src ? `<p class="hint">${tr("Bron:", "Source:")} <span class="mono">${esc(t.src.replace(/^https?:\/\//, ""))}</span> (${esc(LIB.bijgewerkt)})</p>` : t.custom ? `<p class="hint">${tr("Je vult alle gegevens zelf in.", "Enter the specifications yourself.")}</p>` : ""}`;
   let body = "";
   if (w.step === 1) body = `<label class="field" for="wz_key" style="max-width:420px">${tr("Merk en model", "Brand and model")}${sel}</label>${specList}`;
@@ -1612,13 +1670,13 @@ function wizDone(skip) {
   if (!skip && w.saveType) { const tt = { key: "U_" + uid(), vendor: "Eigen", model: (w.typeName || w.name).trim(), kind: "controller", pixelPorts: n, srOutputs: +sp.srOutputs || 0, rxPortsPerOut: +sp.rxPortsPerOut || 4, banks, maxPx: +sp.maxPx || null, maxPxRx: +sp.maxPxRx || null, maxPx40: +sp.maxPx40 || null, maxPxRx40: +sp.maxPxRx40 || null, maxA: +sp.maxA || DEFAULT_MAXA, note: "Eigen type, gemaakt " + new Date().toLocaleDateString(uiLocale()) };
     S.types.push(tt); mark("types"); buildTypes(); key = tt.key; }
   const b = { id: uid(), type: key, name: w.name.trim(), pixelPorts: n, srOutputs: +sp.srOutputs || 0, rxPortsPerOut: +sp.rxPortsPerOut || 4, banks, maxPx: +sp.maxPx || null, maxPxRx: +sp.maxPxRx || null, maxPx40: +sp.maxPx40 || null, maxPxRx40: +sp.maxPxRx40 || null, maxA: +sp.maxA || DEFAULT_MAXA, side: "midden" };
-  su.boxes.push(b); const lines = [`${b.pixelPorts} ${tr("pixelpoorten", "pixel ports")}${b.srOutputs ? `, ${b.srOutputs} D-poorten voor receivers` : ""}${b.maxPx40 || b.maxPx ? `, max. ${b.maxPx40 || "?"} px per poort bij 40 fps / ${b.maxPx || "?"} bij 20 fps` : ""}, max. ${b.maxA} A per poort.`];
+  su.boxes.push(b); const lines = [`${b.pixelPorts} ${tr("pixelpoorten", "pixel ports")}${b.srOutputs ? `, ${b.srOutputs} ${tr("D-poorten voor receivers", "differential outputs for receivers")}` : ""}${b.maxPx40 || b.maxPx ? `, max. ${b.maxPx40 || "?"} ${tr("px per poort bij 40 fps", "px per port at 40 fps")} / ${b.maxPx || "?"} ${tr("bij 20 fps", "at 20 fps")}` : ""}, max. ${b.maxA} A ${tr("per poort.", "per port.")}`];
   if (!skip) wizRanges().forEach((r, k) => { const c = w.psu[k]; if (!c || !c.type) return; const watt = c.type === "Eigen" ? (+c.watt || 0) : PSU_TYPES[c.type];
-    su.psus.push({ id: uid(), name: `${c.type === "Eigen" ? "Voeding " + watt + " W" : "Meanwell " + c.type} (${b.name} ${r[0] === r[1] ? r[0] : r.join("-")})`, type: c.type, watt, box: b.id, from: r[0], to: r[1] }); });
+    su.psus.push({ id: uid(), name: `${c.type === "Eigen" ? tr("Voeding", "Power supply") + " " + watt + " W" : "Meanwell " + c.type} (${b.name} ${r[0] === r[1] ? r[0] : r.join("-")})`, type: c.type, watt, box: b.id, from: r[0], to: r[1] }); });
   const np = su.psus.filter(x => x.box === b.id).length;
-  lines.push(np ? `${np} voeding(en) aangesloten.` : tr("Nog geen voedingen; die voeg je toe op het tabblad Opstelling of in het Schema.", "Add power supplies under Hardware Setup or Wiring Diagram."));
+  lines.push(np ? `${np} ${tr("voeding(en) aangesloten.", "power supplies connected.")}` : tr("Nog geen voedingen; die voeg je toe op het tabblad Opstelling of in het Schema.", "Add power supplies under Hardware Setup or Wiring Diagram."));
   if (w.saveType && !skip) lines.push((language === "en" ? `Saved as custom type "${CTRL_TYPES[key].model}".` : `Bewaard als eigen type "${CTRL_TYPES[key].model}".`));
-  S.wiz = null; normalizeSetup(su); S.report = { title: `${b.name} toegevoegd`, lines }; touchSetup(su);
+  S.wiz = null; normalizeSetup(su); S.report = { title: tr(`${b.name} toegevoegd`, `Added ${b.name}`), lines }; touchSetup(su);
 }
 function reportHtml() {
   if (!S.report) return "";
@@ -1628,8 +1686,8 @@ function netAskHtml() {
   const su = S.setups[S.curSetup];
   return `<section class="panel" style="margin-bottom:12px"><header><h2>${tr("xlights_networks.xml inlezen", "Import xlights_networks.xml")}</h2><button class="small" data-act="netaskno">${tr("Annuleren", "Cancel")}</button></header>
     <p style="margin-top:0">${tr("Wat wil je doen met de controllers uit xLights?", "How would you like to use the controllers from xLights?")}</p>
-    <div class="nsopts"><div class="nsopt"><span><b>Opstelling "${esc(su.name)}" bijwerken</b><br><span class="hint">${tr("Controllers worden gekoppeld aan die uit xLights (naam, IP, protocol); nieuwe komen erbij. Je receivers, voedingen en indelingen blijven staan.", "Match controllers by name, IP address and protocol, and add any new ones. Your receivers, power supplies and assignments are kept.")}</span><br><button class="small primary" data-act="netupd" style="margin-top:6px">${tr("Bijwerken…", "Update…")}</button></span></div>
-      <div class="nsopt"><span><b>${tr("Nieuwe opstelling maken", "Create a new setup")}</b><br><span class="hint">Begint opnieuw met alleen de controllers uit xLights. "${esc(su.name)}" blijft bewaard.</span><br><button class="small" data-act="newsetup" style="margin-top:6px">${tr("Nieuwe opstelling…", "New setup…")}</button></span></div></div></section>`;
+    <div class="nsopts"><div class="nsopt"><span><b>${tr("Opstelling", "Setup")} "${esc(su.name)}" ${tr("bijwerken", "— update")}</b><br><span class="hint">${tr("Controllers worden gekoppeld aan die uit xLights (naam, IP, protocol); nieuwe komen erbij. Je receivers, voedingen en indelingen blijven staan.", "Match controllers by name, IP address and protocol, and add any new ones. Your receivers, power supplies and assignments are kept.")}</span><br><button class="small primary" data-act="netupd" style="margin-top:6px">${tr("Bijwerken…", "Update…")}</button></span></div>
+      <div class="nsopt"><span><b>${tr("Nieuwe opstelling maken", "Create a new setup")}</b><br><span class="hint">${tr("Begint opnieuw met alleen de controllers uit xLights.", "Start with only the controllers from xLights.")} "${esc(su.name)}" ${tr("blijft bewaard.", "will be kept.")}</span><br><button class="small" data-act="newsetup" style="margin-top:6px">${tr("Nieuwe opstelling…", "New setup…")}</button></span></div></div></section>`;
 }
 function newSetupHtml(start) {
   const ns = S.newSetup = S.newSetup || { mode: "net", name: "" }, cur = start ? null : S.setups[S.curSetup];
@@ -1701,25 +1759,25 @@ function renderPlan() {
       <div class="row1"><span class="pn" data-act="open" data-prop="${esc(pr.name)}" tabindex="0" title="details">${esc(pr.name)}${pw.inc ? `<span class="ptag warn">${pw.prof === "fixed" ? "W?" : "flood?"}</span>` : pw.fixed !== undefined ? `<span class="ptag">vast ${fmt(pw.fixed, 0)} W</span>` : pw.prof !== "default" ? `<span class="ptag">${esc(pw.type.name)}</span>` : ""}</span><span class="side">${sideLabel(pr.side)}</span></div>
       <div class="row1"><span class="where">${pr.px} px${pr.strings.length > 1 ? " · " + pr.strings.length + " strings" : ""}${where(pr.name) ? " · " + where(pr.name) : ""}</span><span>${loose.map(s => chip(p, s, false)).join("")}</span></div>
       ${open ? `<div class="detail">
-        <div class="hint">Strings: ${pr.strings.join(" + ")} · type ${esc(pr.type)}${pr.cur && pr.cur.port ? (language === "en" ? ` · currently in xLights on ${esc(pr.cur.controller)} port ${pr.cur.port}${pr.cur.smart ? " (" + esc(pr.cur.smart) + ")" : ""}` : ` · in xLights nu op ${esc(pr.cur.controller)} poort ${pr.cur.port}${pr.cur.smart ? " (" + esc(pr.cur.smart) + ")" : ""}`) : " · in xLights nog niet gekoppeld"}</div>
-        <div class="toolbar">${opts.map(o => `<button class="small" data-act="split" data-prop="${esc(pr.name)}" data-parts="${o.parts.join(",")}">Splits ${o.parts.join(" + ")}</button>`).join("")}${parts.length > 1 ? `<button class="small" data-act="merge" data-prop="${esc(pr.name)}">${tr("Samenvoegen", "Merge")}</button>` : ""}</div>
+        <div class="hint">Strings: ${pr.strings.join(" + ")} · type ${esc(pr.type)}${pr.cur && pr.cur.port ? (language === "en" ? ` · currently in xLights on ${esc(pr.cur.controller)} port ${pr.cur.port}${pr.cur.smart ? " (" + esc(pr.cur.smart) + ")" : ""}` : ` · in xLights nu op ${esc(pr.cur.controller)} poort ${pr.cur.port}${pr.cur.smart ? " (" + esc(pr.cur.smart) + ")" : ""}`) : tr(" · in xLights nog niet gekoppeld", " · not assigned in xLights")}</div>
+        <div class="toolbar">${opts.map(o => `<button class="small" data-act="split" data-prop="${esc(pr.name)}" data-parts="${o.parts.join(",")}">${tr("Splits", "Split")} ${o.parts.join(" + ")}</button>`).join("")}${parts.length > 1 ? `<button class="small" data-act="merge" data-prop="${esc(pr.name)}">${tr("Samenvoegen", "Merge")}</button>` : ""}</div>
         ${ex ? `<div class="hint">${ex.err ? `<b>${tr("Export naar xLights:", "Export to xLights:")}</b> ${esc(ex.err)}` : `<b>${tr("Export naar xLights:", "Export to xLights:")}</b> ${esc(ex.text)}${ex.strings !== pr.strings.length ? (language === "en" ? ` (currently ${pr.strings.length} string${pr.strings.length > 1 ? "s" : ""} in xLights)` : ` (nu ${pr.strings.length} string${pr.strings.length > 1 ? "s" : ""} in xLights)`) : ""}`}</div>` : ""}
-        ${!pw.prof && pr.wFixed ? `<div class="issue warn">De naam bevat "flood". PortPilot rekent voorlopig met ${pr.wFixed} W vast vermogen, maar dat is alleen een gok op basis van de naam. Is dit een flood (of ander apparaat met een vast vermogen)?
+        ${!pw.prof && pr.wFixed ? `<div class="issue warn">${tr("De naam bevat \"flood\". PortPilot rekent voorlopig met", "The name contains \"flood\". PortPilot currently estimates")} ${pr.wFixed} ${tr("W vast vermogen, maar dat is alleen een gok op basis van de naam. Is dit een flood (of ander apparaat met een vast vermogen)?", "W of fixed power based on the name. Is this a floodlight or another fixed-power device?")}
           <div class="acts"><button class="small" data-act="floodok" data-prop="${esc(pr.name)}">${tr("Ja, apparaat met vast vermogen", "Yes, fixed-power device")}</button><button class="small" data-act="floodno" data-prop="${esc(pr.name)}">${tr("Nee, gewone pixels", "No, standard pixels")}</button></div></div>` : ""}
         <label class="field" for="pf_${pi}">${tr("Pixeltype", "Pixel type")}<select id="pf_${pi}" data-act="profile" data-prop="${esc(pr.name)}">${typeOptions(su, pw.prof, !pw.prof ? (language === "en" ? `Unconfirmed (suggested fixed draw: ${pr.wFixed} W)` : `Nog niet bevestigd (voorstel: vast ${pr.wFixed} W)`) : "")}</select></label>
         ${pw.prof === "fixed" ? `<label class="field" for="fw_${pi}">${tr("Vast vermogen bij 100 % (W, van het typeplaatje of de datasheet)", "Fixed power at 100% (watts, from the label or datasheet)")}<input type="text" inputmode="decimal" data-live id="fw_${pi}" data-act="fixedw" data-prop="${esc(pr.name)}" value="${esc((su.propWatt || {})[pr.name] ?? "")}"></label>` : ""}
         <div class="hint">${(() => { const w100 = pw.fixed !== undefined ? pw.fixed : pr.px * pw.wpx, plannedW = parts.reduce((sum, segment) => sum + segWatt(p, segment), 0);
-          return `${fmt(w100, 1)} W bij 100 % · ${fmt(plannedW, 1)} ${tr("W geschat voor deze indeling", "W estimated for this assignment")} · ${pw.volt} V · bron: ${esc(pixelSource(pw.src))}${pw.type && pw.type.url ? ` (<a href="${esc(pw.type.url)}" target="_blank" rel="noopener">productpagina</a>)` : ""}${pw.est ? " (schatting)" : ""}${pw.inc ? " · <b>onvolledig</b>" : ""}`; })()}</div>
+          return `${fmt(w100, 1)} ${tr("W bij 100 %", "W at full output")} · ${fmt(plannedW, 1)} ${tr("W geschat voor deze indeling", "W estimated for this assignment")} · ${pw.volt} V · ${tr("bron:", "source:")} ${esc(pixelSource(pw.src))}${pw.type && pw.type.url ? ` (<a href="${esc(pw.type.url)}" target="_blank" rel="noopener">${tr("productpagina", "product page")}</a>)` : ""}${pw.est ? tr(" (schatting)", " (estimated)") : ""}${pw.inc ? ` · <b>${tr("onvolledig", "incomplete")}</b>` : ""}`; })()}</div>
         <label class="field" for="nt_${pi}">${tr("Notitie (bijv. aansluiting, kabellengte)", "Note (e.g. connection or cable length)")}<textarea id="nt_${pi}" rows="2" data-act="note" data-prop="${esc(pr.name)}">${esc(p.notes[pr.name] || "")}</textarea></label>
       </div>` : ""}</div>`;
   };
   const issueHtml = i => `<div class="issue ${i.k}">${esc(i.t)}${i.xl ? `<div class="hint">${esc(i.xl)}</div>` : ""}
-      ${i.opts && i.opts.length ? `<div class="acts">${i.opts.map(o => `<button class="small" data-act="split" data-prop="${esc(i.prop)}" data-parts="${o.parts.join(",")}">Splits ${o.parts.join(" + ")}${o.byStrings ? " (op strings)" : ""}</button>`).join("")}</div>` : ""}
+      ${i.opts && i.opts.length ? `<div class="acts">${i.opts.map(o => `<button class="small" data-act="split" data-prop="${esc(i.prop)}" data-parts="${o.parts.join(",")}">${tr("Splits", "Split")} ${o.parts.join(" + ")}${o.byStrings ? " (op strings)" : ""}</button>`).join("")}</div>` : ""}
       ${i.move ? `<div class="acts"><button class="small" data-act="select" data-seg="${i.move}">${tr("Selecteer om te verplaatsen", "Select to move")}</button></div>` : ""}</div>`;
   const nBad = A.issues.filter(i => i.k === "bad").length, nWarn = A.issues.filter(i => i.k === "warn" || i.k === "yel").length;
   return `${limAskHtml(p)}
   <div class="toolbar" style="margin-bottom:10px"><button class="small primary" data-act="auto" title="${tr("Maakt een nieuwe indeling volgens de regels; vergrendelde delen blijven staan", "Creates a new assignment and keeps locked segments in place")}">${tr("Voorstel maken", "Generate proposal")}</button><span class="hint">${tr("maakt een nieuwe indeling op deze opstelling; de huidige blijft staan", "creates a new assignment for this setup and keeps the current one")}</span></div>
-  ${selSeg ? `<div class="selbar">${tr("Geselecteerd:", "Selected:")} <b>${esc(segLabel(p, selSeg))}</b> (${selSeg.count} px). Tik op een poort om hem daar te zetten.<button class="small" data-act="unassign" data-seg="${selSeg.id}">${tr("Zonder poort", "Unassigned")}</button><button class="small" data-act="desel">${tr("Annuleren", "Cancel")}</button></div>` : ""}
+  ${selSeg ? `<div class="selbar">${tr("Geselecteerd:", "Selected:")} <b>${esc(segLabel(p, selSeg))}</b> (${selSeg.count} px). ${tr("Tik op een poort om hem daar te zetten.", "Select a port to assign it.")}<button class="small" data-act="unassign" data-seg="${selSeg.id}">${tr("Zonder poort", "Unassigned")}</button><button class="small" data-act="desel">${tr("Annuleren", "Cancel")}</button></div>` : ""}
   <div class="layout">
     <aside class="panel">
       <header><h2>Props</h2><span class="hint mono">${fmt(assignedPx)} / ${fmt(A.total)} px</span></header>
@@ -1727,11 +1785,11 @@ function renderPlan() {
       <div class="hint" style="margin-bottom:6px">${tr("Sleep een prop naar een poort, of tik hem aan en tik daarna op de poort. Klik op een naam voor splitsen en notities.", "Drag a prop to a port, or select the prop and then the port. Select a prop name for splitting and notes.")}</div>
       <div class="props">${plist.map(propRow).join("") || `<span class="hint">${tr("Geen props in dit filter.", "No props match this filter.")}</span>`}</div>
       <div class="pool" id="pool" style="margin-top:8px"><span class="hint">${tr("Sleep hierheen om van de poort te halen", "Drop here to unassign from the port")}</span></div>
-      <div class="hint" style="margin-top:8px">${S.layout.demo ? `<b>${tr("Dit zijn voorbeeldprops.", "These are sample props.")}</b> ${tr("Kies Layout, Inlezen om je eigen xLights-layout te gebruiken.", "Choose Layout → Import to use your own xLights layout.")}` : `Layout: ${esc(S.layout.source)}, ingelezen ${new Date(S.layout.importedAt).toLocaleString(uiLocale())}`}</div>
+      <div class="hint" style="margin-top:8px">${S.layout.demo ? `<b>${tr("Dit zijn voorbeeldprops.", "These are sample props.")}</b> ${tr("Kies Layout, Inlezen om je eigen xLights-layout te gebruiken.", "Choose Layout → Import to use your own xLights layout.")}` : `Layout: ${esc(S.layout.source)}, ${tr("ingelezen", "imported")} ${new Date(S.layout.importedAt).toLocaleString(uiLocale())}`}</div>
     </aside>
     <div class="boxes">
       <section class="panel"><header><h2>${tr("Belasting per voeding", "Load by power supply")}</h2><span class="hint">${tr("helderheid per poort meegerekend", "includes per-port brightness")}</span></header>
-        <div class="psugrid">${A.psus.map(ps => `<div class="psucard"><div class="pn"><b>${esc(ps.name)}</b></div><div class="hint">${esc(boxById(su, ps.box)?.name || "niet aangesloten")} · ${psuRange(su, ps)}</div>
+        <div class="psugrid">${A.psus.map(ps => `<div class="psucard"><div class="pn"><b>${esc(ps.name)}</b></div><div class="hint">${esc(boxById(su, ps.box)?.name || tr("niet aangesloten", "disconnected"))} · ${psuRange(su, ps)}</div>
           <div class="bar" style="margin:4px 0"><i style="width:${Math.min(100, ps.pct).toFixed(1)}%;background:${wcol(ps.pct)}"></i><b style="left:80%"></b><b style="left:90%"></b></div>
           <div class="mono" style="font-size:12px;color:${ps.pct > 80 ? wcol(ps.pct) : "inherit"}">${fmt(ps.w)} / ${ps.watt} W · ${fmt(ps.a, 1)} A · ${ps.volt} V · ${fmt(ps.pct)} %</div></div>`).join("") || `<span class="hint">${tr("Deze opstelling heeft nog geen voedingen. Voeg ze toe op het tabblad Opstelling of in het Schema.", "Add power supplies under Hardware Setup or Wiring Diagram.")}</span>`}</div></section>
       <div class="legend"><span><b>${tr("Groen alleen als alle drie de grenzen in orde zijn", "Green when all three limits are met")}</b> (framerate ${fpsLabel()}):</span><span>${ICON_PX}${tr("jouw eigen grens:", "your personal limit:")} <span class="dot" style="background:var(--ok)"></span>${tr("t/m", "up to")} ${st.greenMax} <span class="dot" style="background:var(--warn)"></span>${st.greenMax + 1}-${st.orangeMax}: ${tr("power balance aangeraden", "load balancing recommended")} <span class="dot" style="background:var(--bad)"></span>${tr("boven", "above")} ${st.orangeMax}: ${tr("balance + splitsvoorstel, jouw maximum", "balance and split; your maximum")} ${st.hardMax}</span><span>${tr("de grens van de controller bij", "controller data limit at")} ${fpsShort()} ${tr("(pixels per poort, bij receivers per keten)", "(pixels per port; shared among matching ports in a receiver chain)")}</span>
@@ -1745,7 +1803,7 @@ function renderPlan() {
     <section class="panel"><header><h2>${tr("Vermogen", "Power")}</h2></header>
       <div class="settings" style="margin-bottom:10px">
         <label class="field" for="pl_bright">${tr("Standaard helderheid per poort", "Default port brightness")}<span class="inl"><input type="text" inputmode="decimal" data-live id="pl_bright" data-target="plan" data-path="settings.bright" value="${st.bright}"> %</span></label>
-        <div class="field">${tr("Standaard pixeltype (opstelling", "Default pixel type (setup")} ${esc(su.name)})<span class="inl mono">${esc(pxTypeOf(su, su.pxDefault).name)}: ${su.mApx} mA × ${su.volt} V = ${fmt(WPX(su), 2)} ${tr("W per pixel vol wit", "W per pixel at full white")}${su.pxConfirmed ? "" : " · schatting"}</span></div>
+        <div class="field">${tr("Standaard pixeltype (opstelling", "Default pixel type (setup")} ${esc(su.name)})<span class="inl mono">${esc(pxTypeOf(su, su.pxDefault).name)}: ${su.mApx} mA × ${su.volt} V = ${fmt(WPX(su), 2)} ${tr("W per pixel vol wit", "W per pixel at full white")}${su.pxConfirmed ? "" : tr(" · schatting", " · estimated")}</span></div>
       </div>
       <div class="tablewrap"><table><thead><tr><th>${tr("Voeding", "Power supply")}</th><th>${tr("Voedt", "Powers")}</th><th class="r">${tr("Capaciteit", "Capacity")}</th><th class="r">${tr("Last", "Load")}</th><th class="r">${tr("Stroom", "Current")}</th><th class="r">%</th></tr></thead><tbody>
       ${A.psus.map(ps => `<tr><td>${esc(ps.name)}</td><td>${esc(boxById(su, ps.box)?.name || "?")} ${psuRange(su, ps)}</td><td class="r">${ps.watt} W</td><td class="r">${fmt(ps.w, 0)} W</td><td class="r">${fmt(ps.a, 1)} A</td><td class="r" style="color:${ps.pct > 80 ? wcol(ps.pct) : "inherit"}">${fmt(ps.pct, 0)} %</td></tr>`).join("") || `<tr><td colspan="6" class="hint">${tr("Geen voedingen in de opstelling.", "No power supplies in this setup.")}</td></tr>`}
@@ -1757,7 +1815,7 @@ function renderPlan() {
     <div class="settings">
       <div class="field">${tr("Pixels per datastring", "Pixels per data string")}<div class="inl">${tr("groen t/m", "green up to")} <input type="text" inputmode="decimal" data-live id="pl_g" data-target="plan" data-path="settings.greenMax" value="${st.greenMax}"> ${tr("oranje t/m", "amber up to")} <input type="text" inputmode="decimal" data-live id="pl_o" data-target="plan" data-path="settings.orangeMax" value="${st.orangeMax}"> ${tr("jouw maximum", "your maximum")} <input type="text" inputmode="decimal" data-live id="pl_h" data-target="plan" data-path="settings.hardMax" value="${st.hardMax}"></div></div>
     </div>
-    <div class="toolbar" style="margin-top:8px"><button class="small" data-act="limsave">${tr("Als mijn standaard bewaren", "Save as my default")}</button><span class="hint">${S.prefs && S.prefs.set ? (language === "en" ? `Your defaults: ${S.prefs.limits.greenMax} / ${S.prefs.limits.orangeMax} / ${S.prefs.limits.hardMax}. These apply to new assignments.` : `Jouw standaard: ${S.prefs.limits.greenMax} / ${S.prefs.limits.orangeMax} / ${S.prefs.limits.hardMax}. Nieuwe indelingen krijgen die.`) : tr("Nog geen eigen standaard bewaard.", "You have not saved a personal default yet.")} ${tr("Je standaard wijzig je ook via", "You can also change your default via")} <b>${tr("Mijn grens", "My limit")}</b> ${tr("bovenaan.", "at the top.")}</span></div></details>`;
+    <div class="toolbar" style="margin-top:8px"><button class="small" data-act="limsave">${tr("Als mijn standaard bewaren", "Save as my default")}</button><span class="hint">${S.prefs && S.prefs.set ? (language === "en" ? `Your defaults: ${S.prefs.limits.greenMax} / ${S.prefs.limits.orangeMax} / ${S.prefs.limits.hardMax}. These apply to new assignments.` : `Jouw standaard: ${S.prefs.limits.greenMax} / ${S.prefs.limits.orangeMax} / ${S.prefs.limits.hardMax}. Nieuwe indelingen krijgen die.`) : tr("Nog geen eigen standaard bewaard.", "You have not saved a personal default yet.")} ${tr("Je kunt je standaard ook aanpassen via", "You can also change your default in")} <b>${tr("Instellingen", "Settings")}</b>.</span></div></details>`;
 }
 /* Mijn grens: altijd te wijzigen, los van de vraag bij de eerste keer. */
 /* Tabblad Pixeltypes: per prop met één klik het pixeltype kiezen. Een prop is 'toegewezen' zodra je hier (of bij de prop) een keuze maakt;
@@ -1788,8 +1846,8 @@ function renderPx() {
 }
 function propsInFilter(p) { const fl = S.filter; return S.layout.props.filter(x => fl === "alle" || (fl === "los" ? p.segs.some(s => s.prop === x.name && !s.box) : x.side === fl)); }
 function typeOptions(su, cur, unconfirmed) {
-  const def = pxTypeOf(su, su.pxDefault), o = t => `${esc(t.name)} · ${fmt(t.mA, t.mA % 1 ? 1 : 0)} mA · ${t.volt} V · ${fmt(typeW(t), 2)} W/px${typeEst(t) ? " (schatting)" : ""}`;
-  return (unconfirmed ? `<option value="" selected>${esc(unconfirmed)}</option>` : "") + `<option value="default"${cur === "default" ? " selected" : ""}>Standaard: ${o(def)}</option>`
+  const def = pxTypeOf(su, su.pxDefault), o = t => `${esc(t.name)} · ${fmt(t.mA, t.mA % 1 ? 1 : 0)} mA · ${t.volt} V · ${fmt(typeW(t), 2)} W/px${typeEst(t) ? tr(" (schatting)", " (estimated)") : ""}`;
+  return (unconfirmed ? `<option value="" selected>${esc(unconfirmed)}</option>` : "") + `<option value="default"${cur === "default" ? " selected" : ""}>${tr("Standaard:", "Default:")} ${o(def)}</option>`
     + su.pxTypes.map(t => `<option value="${esc(t.id)}"${cur === t.id ? " selected" : ""}>${o(t)}</option>`).join("") + `<option value="fixed"${cur === "fixed" ? " selected" : ""}>${tr("Vast vermogen (apparaat, bijv. flood)", "Fixed power (device, e.g. floodlight)")}</option>`;
 }
 function limEditHtml() {
@@ -1810,15 +1868,15 @@ function limEditHtml() {
     <h3 style="margin:0 0 4px">${tr("Mijn grens per datastring", "My limit per data string")}</h3>
     <p style="margin-top:0">${tr("Hoeveel pixels jij op één datastring wilt. Dit is jouw eigen keuze, geen norm; die hangt af van je pixels, de spanning en of je stroom bijvoedt (injectie). De grens van de controller en de stroom per poort bewaakt PortPilot apart.", "Choose how many pixels you want on a data string based on your pixel type, voltage and power injection. PortPilot checks the controller and port current limits separately.")}</p>
     <div class="inl" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">${tr("groen t/m", "green up to")} <input type="text" inputmode="numeric" id="le_g" value="${l.greenMax}"> ${tr("oranje t/m", "amber up to")} <input type="text" inputmode="numeric" id="le_o" value="${l.orangeMax}"> ${tr("maximaal", "maximum")} <input type="text" inputmode="numeric" id="le_h" value="${l.hardMax}"></div>
-    <label class="field" for="le_scope" style="max-width:520px">${tr("Toepassen op", "Apply to")}<select id="le_scope"><option value="new">${tr("alleen nieuwe indelingen", "new assignments only")}</option>${p ? `<option value="cur" selected>${tr("nieuwe indelingen en de huidige indeling", "new assignments and the current assignment")} "${esc(p.name)}"</option>` : ""}${n > 1 ? `<option value="all">${tr("nieuwe indelingen en alle", "new assignments and all")} ${n} bestaande indelingen</option>` : ""}</select></label>
+    <label class="field" for="le_scope" style="max-width:520px">${tr("Toepassen op", "Apply to")}<select id="le_scope"><option value="new">${tr("alleen nieuwe indelingen", "new assignments only")}</option>${p ? `<option value="cur" selected>${tr("nieuwe indelingen en de huidige indeling", "new assignments and the current assignment")} "${esc(p.name)}"</option>` : ""}${n > 1 ? `<option value="all">${tr("nieuwe indelingen en alle", "new assignments and all")} ${n} ${tr("bestaande indelingen", "existing assignments")}</option>` : ""}</select></label>
     <div class="toolbar" style="margin-top:8px"><button class="small primary" data-act="limeditsave">${tr("Bewaren", "Save")}</button><button class="small" data-act="limcancel">${tr("Annuleren", "Cancel")}</button></div>
-    <p class="hint">${tr("Nu:", "Current:")} ${S.prefs && S.prefs.set ? `standaard ${S.prefs.limits.greenMax} / ${S.prefs.limits.orangeMax} / ${S.prefs.limits.hardMax}` : tr("nog geen standaard bewaard", "no default saved yet")}${p ? ` · indeling "${esc(p.name)}" ${p.settings.greenMax} / ${p.settings.orangeMax} / ${p.settings.hardMax}` : ""}${tr(". Eén indeling laten afwijken kan onderaan het tabblad Indeling.", ". To override these defaults for one assignment, use the settings at the bottom of Port Assignment.")}</p></section>`;
+    <p class="hint">${tr("Nu:", "Current:")} ${S.prefs && S.prefs.set ? `${tr("standaard", "default")} ${S.prefs.limits.greenMax} / ${S.prefs.limits.orangeMax} / ${S.prefs.limits.hardMax}` : tr("nog geen standaard bewaard", "no default saved yet")}${p ? ` · ${tr("indeling", "assignment")} "${esc(p.name)}" ${p.settings.greenMax} / ${p.settings.orangeMax} / ${p.settings.hardMax}` : ""}${tr(". Eén indeling laten afwijken kan onderaan het tabblad Indeling.", ". To override these defaults for one assignment, use the settings at the bottom of Port Assignment.")}</p></section>`;
 }
 function limAskHtml(p) {
   if (!S.prefs || S.prefs.set || S.limLater || S.limEdit) return "";
   const l = S.prefs.limits || DEFAULT_PLAN_SETTINGS;
   return `<section class="panel limask" style="margin-bottom:12px"><header><h2>${tr("Wat is jouw eigen grens per datastring?", "What is your personal limit per data string?")}</h2><button class="small" data-act="limlater">${tr("Later", "Later")}</button></header>
-    <p>${tr("PortPilot beoordeelt elke poort op drie dingen:", "PortPilot checks three limits for each port:")} <b>${tr("jouw eigen grens", "your personal limit")}</b> ${tr("in pixels per datastring,", "in pixels per data string,")} <b>${tr("de grens van de controller", "the controller limit")}</b> ${tr("en", "and")} <b>${tr("de stroom per poort", "the port current limit")}</b>. De eigen grens kies je zelf; die hangt af van je pixels, de spanning en of je stroom bijvoedt (injectie). PortPilot vraagt dit één keer; wijzigen kan altijd via <b>${tr("Mijn grens", "My limit")}</b> ${tr("bovenaan.", "at the top.")}</p>
+    <p>${tr("PortPilot beoordeelt elke poort op drie dingen:", "PortPilot checks three limits for each port:")} <b>${tr("jouw eigen grens", "your personal limit")}</b> ${tr("in pixels per datastring,", "in pixels per data string,")} <b>${tr("de grens van de controller", "the controller limit")}</b> ${tr("en", "and")} <b>${tr("de stroom per poort", "the port current limit")}</b>. ${tr("Kies je eigen grens op basis van je pixeltype, spanning en eventuele stroominjectie. Je kunt die later aanpassen via", "Choose your personal limit based on your pixel type, voltage and any power injection. You can change it later in")} <b>${tr("Instellingen", "Settings")}</b>.</p>
     <p class="hint">${tr("Alleen als voorbeeld, de grens van de maker van PortPilot (12V-pixels, zonder injectie): groen t/m 350, oranje t/m 475, maximaal 500.", "The creator of PortPilot uses these example limits for 12 V pixels without power injection: green up to 350, amber up to 475, maximum 500.")}</p>
     <div class="inl" style="flex-wrap:wrap;gap:6px">${tr("groen t/m", "green up to")} <input type="text" inputmode="numeric" id="lim_g" value="${l.greenMax}"> ${tr("oranje t/m", "amber up to")} <input type="text" inputmode="numeric" id="lim_o" value="${l.orangeMax}"> ${tr("maximaal", "maximum")} <input type="text" inputmode="numeric" id="lim_h" value="${l.hardMax}"> <button class="small primary" data-act="limset">${tr("Dit is mijn grens", "Set my limits")}</button></div></section>`;
 }
@@ -1844,8 +1902,8 @@ function renderSetup() {
     return `<div class="hwrow">
       ${fld(tr("Naam", "Name"), `b${i}n`, txtIn(`b${i}n`, `boxes.${i}.name`, b.name))}
       ${fld("Type", `b${i}t`, selIn(`b${i}t`, `boxes.${i}.type`, Object.entries(CTRL_TYPES).filter(([, v]) => v.kind === "controller").map(([k2, v]) => [k2, v.label]), b.type))}
-      ${fld("Pixelpoorten", `b${i}p`, numChg(`b${i}p`, `boxes.${i}.pixelPorts`, b.pixelPorts))}
-      ${fld("D-poorten voor receivers", `b${i}s`, numChg(`b${i}s`, `boxes.${i}.srOutputs`, b.srOutputs || 0))}
+      ${fld(tr("Pixelpoorten", "Pixel ports"), `b${i}p`, numChg(`b${i}p`, `boxes.${i}.pixelPorts`, b.pixelPorts))}
+      ${fld(tr("D-poorten voor receivers", "Differential outputs for receivers"), `b${i}s`, numChg(`b${i}s`, `boxes.${i}.srOutputs`, b.srOutputs || 0))}
       ${fld(tr("Max. px per poort, 40 fps", "Max. px per port, 40 fps"), `b${i}x`, numChg(`b${i}x`, `boxes.${i}.maxPx40`, b.maxPx40 || ""))}
       ${fld(tr("Max. px per poort, 20 fps", "Max. px per port, 20 fps"), `b${i}y`, numChg(`b${i}y`, `boxes.${i}.maxPx`, b.maxPx || ""))}
       ${b.srOutputs ? fld(tr("Max. px per receiverketen, 40 fps", "Max. px per receiver chain, 40 fps"), `b${i}r`, numChg(`b${i}r`, `boxes.${i}.maxPxRx40`, b.maxPxRx40 || "")) + fld(tr("Max. px per receiverketen, 20 fps", "Max. px per receiver chain, 20 fps"), `b${i}s2`, numChg(`b${i}s2`, `boxes.${i}.maxPxRx`, b.maxPxRx || "")) : ""}
@@ -1854,11 +1912,11 @@ function renderSetup() {
       ${fld(tr("Staat", "Zone"), `b${i}d`, selIn(`b${i}d`, `boxes.${i}.side`, SIDES.map(x => [x, sideLabel(x)]), b.side))}
       <div class="acts">${S.confirm === "box:" + b.id ? `<button class="small" data-act="boxdelok" data-id="${b.id}">${tr("Ja, verwijder", "Yes, delete")}</button><button class="small" data-act="delno">${tr("Nee", "No")}</button>` : `<button class="small" data-act="boxdel" data-id="${b.id}">${tr("Verwijderen", "Delete")}</button>`}</div></div>`; };
   const upOpts = b => {                    // waar kan deze receiver aan hangen
-    const o = [["", "niet aangesloten"]];
+    const o = [["", tr("niet aangesloten", "disconnected")]];
     for (const c of ctrls) for (let k = 1; k <= (c.srOutputs || 0); k++) { const occ = su.boxes.find(x => isRx(x) && x !== b && x.up && x.up.ctrl === c.id && x.up.out === k), base = (c.pixelPorts || 0) + (k - 1) * (c.rxPortsPerOut || 4);
-      o.push([`c:${c.id}:${k}`, `${c.name} D${k} (poort ${base + 1}-${base + 4})${occ ? " · nu " + occ.name : ""}`]); }
+      o.push([`c:${c.id}:${k}`, `${c.name} D${k} (${tr("poort", "ports")} ${base + 1}-${base + 4})${occ ? tr(" · nu ", " · currently ") + occ.name : ""}`]); }
     if (b.smart) for (const r of su.boxes.filter(x => isRx(x) && x !== b && x.smart)) { let bad = false; for (let n = r; n; n = n.up && n.up.after ? boxById(su, n.up.after) : null) if (n === b) bad = true; if (bad) continue;
-      const occ = nextOf(su, r); o.push([`a:${r.id}`, `achter ${r.name} (doorlus)${occ && occ !== b ? " · nu " + occ.name : ""}`]); }
+      const occ = nextOf(su, r); o.push([`a:${r.id}`, `${tr("achter", "after")} ${r.name} ${tr("(doorlus)", "(daisy chain)")}${occ && occ !== b ? tr(" · nu ", " · currently ") + occ.name : ""}`]); }
     return o;
   };
   const upVal = b => !b.up ? "" : b.up.ctrl ? `c:${b.up.ctrl}:${b.up.out}` : `a:${b.up.after}`;
@@ -1867,10 +1925,10 @@ function renderSetup() {
       ${fld(tr("Naam", "Name"), `b${i}n`, txtIn(`b${i}n`, `boxes.${i}.name`, b.name))}
       ${fld("Type", `b${i}t`, selIn(`b${i}t`, `boxes.${i}.type`, Object.entries(CTRL_TYPES).filter(([, v]) => v.kind === "receiver").map(([k2, v]) => [k2, v.label]), b.type))}
       ${fld(tr("Soort", "Mode"), `b${i}m`, t.smart ? `<span class="inl mono">smart</span>` : `<select id="b${i}m" data-act="rxsmart" data-id="${b.id}"><option value="1"${b.smart ? " selected" : ""}>${tr("smart (doorlussen kan)", "smart (supports daisy-chaining)")}</option><option value="0"${b.smart ? "" : " selected"}>${tr("dumb (1 per D-poort)", "dumb (one per D-port)")}</option></select>`)}
-      ${fld("Pixelpoorten", `b${i}p`, numChg(`b${i}p`, `boxes.${i}.pixelPorts`, b.pixelPorts))}
+      ${fld(tr("Pixelpoorten", "Pixel ports"), `b${i}p`, numChg(`b${i}p`, `boxes.${i}.pixelPorts`, b.pixelPorts))}
       ${fld(tr("Hangt aan", "Connected to"), `b${i}u`, `<select id="b${i}u" data-act="rxup" data-id="${b.id}">${upOpts(b).map(([v, l]) => `<option value="${esc(v)}"${v === upVal(b) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`)}
-      ${fld("Poorten", `b${i}x`, `<span class="inl mono">${b.parent ? `${vlabel(su, b.id, 1)}-${vlabel(su, b.id, b.pixelPorts)}${b.smart ? ` · ID ${b.sid}` : ""}` : "-"}${b.smart && b.parent ? ` · ${tr("terminatie", "termination")} ${nextOf(su, b) ? tr("uit", "off") : "aan"}` : ""}</span>`)}
-      ${fld("Max. stroom per pixelpoort", `b${i}a`, numIn(`b${i}a`, `boxes.${i}.maxA`, b.maxA, `A = ${fmt(su.volt * b.maxA, 0)} W`))}
+      ${fld(tr("Poorten", "Ports"), `b${i}x`, `<span class="inl mono">${b.parent ? `${vlabel(su, b.id, 1)}-${vlabel(su, b.id, b.pixelPorts)}${b.smart ? ` · ID ${b.sid}` : ""}` : "-"}${b.smart && b.parent ? ` · ${tr("terminatie", "termination")} ${nextOf(su, b) ? tr("uit", "off") : tr("aan", "on")}` : ""}</span>`)}
+      ${fld(tr("Max. stroom per pixelpoort", "Max. current per pixel port"), `b${i}a`, numIn(`b${i}a`, `boxes.${i}.maxA`, b.maxA, `A = ${fmt(su.volt * b.maxA, 0)} W`))}
       ${fld(tr("Staat", "Zone"), `b${i}d`, selIn(`b${i}d`, `boxes.${i}.side`, SIDES.map(x => [x, sideLabel(x)]), b.side))}
       <div class="acts">${S.confirm === "box:" + b.id ? `<button class="small" data-act="boxdelok" data-id="${b.id}">${tr("Ja, verwijder", "Yes, delete")}</button><button class="small" data-act="delno">${tr("Nee", "No")}</button>` : `<button class="small" data-act="boxdel" data-id="${b.id}">${tr("Verwijderen", "Delete")}</button>`}</div></div>`; };
   const usedBy = t => S.layout ? S.layout.props.filter(pr => { const pw = propPower(su, pr); return pw.type && pw.type.id === t.id && pw.fixed === undefined; }).length : 0;
@@ -1883,18 +1941,18 @@ function renderSetup() {
       <label class="chk"><input type="radio" name="pxdef" data-act="pxdef" data-id="${esc(t.id)}"${isDef ? " checked" : ""}><span>${tr("Standaard", "Default")}</span></label>
       <label class="chk"><input type="checkbox" data-act="pxok" data-id="${esc(t.id)}"${t.confirmed ? " checked" : ""}><span>${tr("Gecontroleerd", "Verified")}</span></label>
       <div class="acts">${isDef || n ? "" : S.confirm === "pxt:" + t.id ? `<button class="small" data-act="pxdelok" data-id="${esc(t.id)}">${tr("Ja, verwijder", "Yes, delete")}</button><button class="small" data-act="delno">${tr("Nee", "No")}</button>` : `<button class="small" data-act="pxdel" data-id="${esc(t.id)}">${tr("Verwijderen", "Delete")}</button>`}</div>
-      <div class="hint" style="grid-column:1/-1">${esc(pixelSource(t.src) || "")}${t.url ? ` · <a href="${esc(t.url)}" target="_blank" rel="noopener">productpagina</a>` : ""}${typeEst(t) ? " · <b>schatting</b>" : t.confirmed ? " · gecontroleerd" : ""}</div></div>`; };
+      <div class="hint" style="grid-column:1/-1">${esc(pixelSource(t.src) || "")}${t.url ? ` · <a href="${esc(t.url)}" target="_blank" rel="noopener">${tr("productpagina", "product page")}</a>` : ""}${typeEst(t) ? ` · <b>${tr("schatting", "estimated")}</b>` : t.confirmed ? tr(" · gecontroleerd", " · verified") : ""}</div></div>`; };
   const psuRow = (ps, i) => { const bx = boxById(su, ps.box), n = bx ? bx.pixelPorts : 1;
     return `<div class="hwrow">
       ${fld(tr("Naam", "Name"), `p${i}n`, txtIn(`p${i}n`, `psus.${i}.name`, ps.name))}
-      ${fld("Type", `p${i}t`, selIn(`p${i}t`, `psus.${i}.type`, Object.keys(PSU_TYPES).map(k2 => [k2, k2 === "Eigen" ? "Eigen wattage" : "Meanwell " + k2]), ps.type || "Eigen"))}
-      ${fld("Vermogen", `p${i}w`, numIn(`p${i}w`, `psus.${i}.watt`, ps.watt, `W = ${fmt(ps.watt / (ps.volt || su.volt), 1)} A`))}
+      ${fld("Type", `p${i}t`, selIn(`p${i}t`, `psus.${i}.type`, Object.keys(PSU_TYPES).map(k2 => [k2, k2 === "Eigen" ? tr("Eigen wattage", "Custom wattage") : "Meanwell " + k2]), ps.type || "Eigen"))}
+      ${fld(tr("Vermogen", "Power"), `p${i}w`, numIn(`p${i}w`, `psus.${i}.watt`, ps.watt, `W = ${fmt(ps.watt / (ps.volt || su.volt), 1)} A`))}
       ${fld(tr("Spanning", "Voltage"), `p${i}v`, selIn(`p${i}v`, `psus.${i}.volt`, VOLTS.map(v => [v, v + " V"]), ps.volt))}
-      ${fld(tr("In box", "Device"), `p${i}b`, selIn(`p${i}b`, `psus.${i}.box`, [["", "niet aangesloten"], ...boxesOf(su).map(b => [b.id, b.name])], ps.box || ""))}
-      ${bx && bx.banks && bx.banks.length ? fld(tr("Voedingsingang", "Power input"), `p${i}k`, `<select id="p${i}k" data-act="psubank" data-id="${ps.id}">${bx.banks.map((bk, k) => `<option value="${k}"${bk[0] === ps.from && bk[1] === ps.to ? " selected" : ""}>${tr("poort", "ports")} ${bk[0]}-${bk[1]}</option>`).join("")}${bx.banks.some(bk => bk[0] === ps.from && bk[1] === ps.to) ? "" : `<option value="" selected>poort ${ps.from}-${ps.to} (past niet)</option>`}</select>`) : fld(tr("Voedt poort", "Powers ports"), `p${i}f`, `<span class="inl">${selIn(`p${i}f`, `psus.${i}.from`, Array.from({ length: n }, (_, k) => [k + 1, k + 1]), ps.from)} t/m ${selIn(`p${i}u`, `psus.${i}.to`, Array.from({ length: n }, (_, k) => [k + 1, k + 1]), ps.to)}${bx && !isCtrl(bx) && bx.parent ? ` <span class="hint">(${vlabel(su, ps.box, ps.from)}-${vlabel(su, ps.box, ps.to)})</span>` : ""}</span>`)}
+      ${fld(tr("In box", "Device"), `p${i}b`, selIn(`p${i}b`, `psus.${i}.box`, [["", tr("niet aangesloten", "disconnected")], ...boxesOf(su).map(b => [b.id, b.name])], ps.box || ""))}
+      ${bx && bx.banks && bx.banks.length ? fld(tr("Voedingsingang", "Power input"), `p${i}k`, `<select id="p${i}k" data-act="psubank" data-id="${ps.id}">${bx.banks.map((bk, k) => `<option value="${k}"${bk[0] === ps.from && bk[1] === ps.to ? " selected" : ""}>${tr("poort", "ports")} ${bk[0]}-${bk[1]}</option>`).join("")}${bx.banks.some(bk => bk[0] === ps.from && bk[1] === ps.to) ? "" : `<option value="" selected>${tr("poort", "ports")} ${ps.from}-${ps.to} ${tr("(past niet)", "(does not match a power input)")}</option>`}</select>`) : fld(tr("Voedt poort", "Powers ports"), `p${i}f`, `<span class="inl">${selIn(`p${i}f`, `psus.${i}.from`, Array.from({ length: n }, (_, k) => [k + 1, k + 1]), ps.from)} t/m ${selIn(`p${i}u`, `psus.${i}.to`, Array.from({ length: n }, (_, k) => [k + 1, k + 1]), ps.to)}${bx && !isCtrl(bx) && bx.parent ? ` <span class="hint">(${vlabel(su, ps.box, ps.from)}-${vlabel(su, ps.box, ps.to)})</span>` : ""}</span>`)}
       <div class="acts">${S.confirm === "psu:" + ps.id ? `<button class="small" data-act="psudelok" data-id="${ps.id}">${tr("Ja, verwijder", "Yes, delete")}</button><button class="small" data-act="delno">${tr("Nee", "No")}</button>` : `<button class="small" data-act="psudel" data-id="${ps.id}">${tr("Verwijderen", "Delete")}</button>`}</div></div>`; };
   return `
-  <p class="hint" style="margin:-4px 0 12px">Leg hier vast welke hardware je hebt. Kies een type en de poorten worden automatisch aangemaakt; alles blijft daarna aan te passen. Gebruikt door: ${used.length ? used.map(esc).join(", ") : tr("nog geen indeling", "no assignment yet")}; wijzigingen gelden direct voor die indelingen.</p>
+  <p class="hint" style="margin:-4px 0 12px">${tr("Leg hier vast welke hardware je hebt. Kies een type en de poorten worden automatisch aangemaakt; alles blijft daarna aan te passen. Gebruikt door:", "Choose your hardware models to create their ports. You can edit the ports afterward. Used by:")} ${used.length ? used.map(esc).join(", ") : tr("nog geen indeling", "no assignment yet")}; ${tr("wijzigingen gelden direct voor die indelingen.", "Changes apply immediately to these assignments.")}</p>
   <div class="hw">
     <section class="panel"><header><h2>${tr("Pixeltypes", "Pixel Types")}</h2><button class="small" data-act="pxadd">${tr("+ Pixeltype", "+ Pixel type")}</button></header>
       <p class="hint" style="margin-top:0">${tr("De stroom per pixel bij 100 % wit, per soort pixel. Het", "Enter the current per pixel at full white. The")} <b>${tr("standaard", "default")}</b> ${tr("type geldt voor elke prop waarvoor je niets anders kiest. Per prop kies je het type op het tabblad Indeling (klik op de naam), of voor meerdere props tegelijk links bij Props. De ingevulde waarden zijn de maximale stroom van een veelgebruikt product, met de bron erbij; pas ze aan naar de datasheet van jouw pixels en vink dan", "type applies to every prop without an explicit pixel type. Assign types under Pixel Types or in a prop's details under Port Assignment. The preset values are sourced maximum current ratings for common products. Check the datasheet for your own pixels, adjust the value and mark it")} <i>${tr("gecontroleerd", "verified")}</i> ${tr("aan.", ".")}</p>
@@ -2241,8 +2299,8 @@ document.addEventListener("click", e => {
     if (a === "pxall") { const su = S.setups[S.curSetup], v = t.dataset.v, q = (S.pxQ || "").toLowerCase(), side = S.pxSide || "alle";
       const list = S.layout.props.filter(x => (side === "alle" || x.side === side) && (!q || x.name.toLowerCase().includes(q)) && (S.pxAll || su.propProfile[x.name] === undefined));
       for (const x of list) { su.propProfile[x.name] = v; if (v === "fixed" && !(Number(su.propWatt[x.name]) > 0) && x.wFixed) su.propWatt[x.name] = x.wFixed; }
-      toast(`${list.length} prop${list.length === 1 ? "" : "s"}: ${v === "fixed" ? "vast vermogen" : v === "default" ? pxTypeOf(su, su.pxDefault).name + " (standaard)" : pxTypeOf(su, v).name}`); return touchSetup(su); }
-    if (a === "pxadd") { const su = S.setups[S.curSetup], d = pxTypeOf(su, su.pxDefault); su.pxTypes.push({ id: uid(), name: "Nieuw pixeltype", volt: d.volt, mA: d.mA, src: "door jou ingevuld", confirmed: false }); return touchSetup(su); }
+      toast(`${list.length} prop${list.length === 1 ? "" : "s"}: ${v === "fixed" ? "vast vermogen" : v === "default" ? pxTypeOf(su, su.pxDefault).name + tr(" (standaard)", " (default)") : pxTypeOf(su, v).name}`); return touchSetup(su); }
+    if (a === "pxadd") { const su = S.setups[S.curSetup], d = pxTypeOf(su, su.pxDefault); su.pxTypes.push({ id: uid(), name: tr("Nieuw pixeltype", "New pixel type"), volt: d.volt, mA: d.mA, src: "door jou ingevuld", confirmed: false }); return touchSetup(su); }
     if (a === "pxdel") { S.confirm = "pxt:" + t.dataset.id; return render(); }
     if (a === "pxdelok") { const su = S.setups[S.curSetup]; su.pxTypes = su.pxTypes.filter(x => x.id !== t.dataset.id || x.id === su.pxDefault); for (const k of Object.keys(su.propProfile)) if (su.propProfile[k] === t.dataset.id) su.propProfile[k] = "default"; S.confirm = null; return touchSetup(su); }
     if (a === "bulktype") { const su = setupOf(p), q = document.getElementById("bk_q").value.trim().toLowerCase(), v = document.getElementById("bk_t").value; S.bulkQ = q;
@@ -2258,13 +2316,22 @@ document.addEventListener("click", e => {
       S.prefs = { ...(S.prefs || {}), set: true, limits: lim, setAt: new Date().toISOString(), fps: fsel === "20" ? 20 : 40, frameMs: fsel === "custom" ? ms : null }; mark("prefs");
       const targets = scope === "all" ? Object.values(S.plans) : scope === "cur" && p ? [p] : [];
       for (const x of targets) { Object.assign(x.settings, lim); x.updatedAt = new Date().toISOString(); mark("plan-" + x.id); }
-      S.limEdit = false; toast(`Framerate ${fpsLabel()}; jouw grens ${lim.greenMax} / ${lim.orangeMax} / ${lim.hardMax} is bewaard${targets.length ? (language === "en" ? ` and applied to ${targets.length === 1 ? "de huidige indeling" : targets.length + " indelingen"}` : ` en toegepast op ${targets.length === 1 ? "de huidige indeling" : targets.length + " indelingen"}`) : "; nieuwe indelingen krijgen hem"}`); return render(); }
+      const limits = `${lim.greenMax} / ${lim.orangeMax} / ${lim.hardMax}`;
+      const applied = scope === "all" && targets.length
+        ? tr(`Toegepast op alle ${targets.length} bestaande indelingen.`, `Applied to all ${targets.length} existing assignments.`)
+        : targets.length ? tr("Toegepast op de huidige indeling.", "Applied to the current assignment.") : "";
+      S.limEdit = false;
+      toast(tr(`Framerate: ${fpsLabel()}. Jouw standaardgrenzen voor nieuwe indelingen: ${limits}.`,
+        `Frame rate: ${fpsLabel()}. Your default limits for new assignments: ${limits}.`) + (applied ? " " + applied : ""));
+      return render(); }
     if (a === "limset" || a === "limsave") {
       const g = a === "limset" ? +document.getElementById("lim_g").value : p.settings.greenMax, o = a === "limset" ? +document.getElementById("lim_o").value : p.settings.orangeMax, h = a === "limset" ? +document.getElementById("lim_h").value : p.settings.hardMax;
-      if (!(g > 0 && o >= g && h >= o)) return toast("Vul drie getallen in, oplopend: groen t/m, oranje t/m, maximaal.");
+      if (!(g > 0 && o >= g && h >= o)) return toast(tr("Vul drie getallen in, oplopend: groen t/m, oranje t/m, maximaal.", "Enter three values in ascending order: green, amber and maximum."));
       const lim = { greenMax: Math.round(g), orangeMax: Math.round(o), hardMax: Math.round(h) }; S.prefs = { ...(S.prefs || {}), set: true, limits: lim, setAt: new Date().toISOString() }; mark("prefs");
       if (a === "limset") for (const x of Object.values(S.plans)) { const s2 = x.settings; if (x.id === S.cur || (s2.greenMax === 350 && s2.orangeMax === 475 && s2.hardMax === 500)) { Object.assign(x.settings, lim); x.updatedAt = new Date().toISOString(); mark("plan-" + x.id); } }
-      toast(`Jouw grens ${lim.greenMax} / ${lim.orangeMax} / ${lim.hardMax} is bewaard${a === "limset" ? " en gebruikt in deze indeling" : "; nieuwe indelingen krijgen hem"}`); return render(); }
+      const limits = `${lim.greenMax} / ${lim.orangeMax} / ${lim.hardMax}`;
+      toast(tr(`Jouw standaardgrenzen zijn bewaard: ${limits}.`, `Your default limits have been saved: ${limits}.`));
+      return render(); }
     if (a === "floodok" || a === "floodno") { const su2 = setupOf(p), pr = propOf(t.dataset.prop); if (!pr) return;
       if (a === "floodok") { su2.propProfile[pr.name] = "fixed"; if (!(Number(su2.propWatt[pr.name]) > 0)) su2.propWatt[pr.name] = pr.wFixed || 30; } else su2.propProfile[pr.name] = "default";
       return touchSetup(su2); }
@@ -2274,14 +2341,14 @@ document.addEventListener("click", e => {
     if (a === "netaskno") { S.netAsk = false; return render(); }
     if (a === "xlsx") return document.getElementById("btnXlsx").click();
     if (a === "pdf") return document.getElementById("btnPdf").click();
-    if (a === "demo") { S.layout = demoLayout(); mark("layout"); if (!plansOf(S.curSetup).length) { const n = newPlan("Voorbeeldindeling", S.curSetup, false); S.plans[n.id] = n; S.cur = n.id; mark("plan-" + n.id); } for (const x of Object.values(S.plans)) { normalizePlan(x); mark("plan-" + x.id); } S.tab = "plan"; toast(tr("Voorbeeldprops geladen. Lees je eigen layout in zodra je zover bent.", "Sample props loaded. Import your layout when you are ready.")); return render(); }
+    if (a === "demo") { S.layout = demoLayout(); mark("layout"); if (!plansOf(S.curSetup).length) { const n = newPlan(tr("Voorbeeldindeling", "Example assignment"), S.curSetup, false); S.plans[n.id] = n; S.cur = n.id; mark("plan-" + n.id); } for (const x of Object.values(S.plans)) { normalizePlan(x); mark("plan-" + x.id); } S.tab = "plan"; toast(tr("Voorbeeldprops geladen. Lees je eigen layout in zodra je zover bent.", "Sample props loaded. Import your layout when you are ready.")); return render(); }
     if (a === "pastego") return importText(document.getElementById("pasteText").value);
     if (a === "delno") { S.confirm = null; return render(); }
     if (a === "rename") { S.renaming = kind; render(); const i = document.getElementById(kind + "Name"); i && i.focus(); return; }
     if (a === "renameok") { const v = document.getElementById(kind + "Name").value.trim(), o = curOf(kind); if (v && o) o.name = v; S.renaming = null; if (kind === "plan") return touchPlan(); return touchSetup(o); }
     if (a === "new" || a === "dup") {
-      if (kind === "plan") { const n = a === "new" || !p ? newPlan("Nieuwe indeling", S.curSetup, false) : normalizePlan({ ...clone(p), id: uid(), name: p.name + " (kopie)", updatedAt: new Date().toISOString() }); S.plans[n.id] = n; mark("plan-" + n.id); selectPlan(n.id); if (S.tab !== "plan") S.tab = "plan"; }
-      else { const src = curOf("setup"); const n = a === "new" ? { ...defaultSetup(), id: uid(), name: "Nieuwe opstelling", boxes: [], psus: [] } : { ...clone(src), id: uid(), name: src.name + " (kopie)" }; n.updatedAt = new Date().toISOString(); S.setups[n.id] = normalizeSetup(n); S.curSetup = n.id; mark("setup-" + n.id); }
+      if (kind === "plan") { const n = a === "new" || !p ? newPlan(tr("Nieuwe indeling", "New assignment"), S.curSetup, false) : normalizePlan({ ...clone(p), id: uid(), name: p.name + tr(" (kopie)", " (copy)"), updatedAt: new Date().toISOString() }); S.plans[n.id] = n; mark("plan-" + n.id); selectPlan(n.id); if (S.tab !== "plan") S.tab = "plan"; }
+      else { const src = curOf("setup"); const n = a === "new" ? { ...defaultSetup(), id: uid(), name: tr("Nieuwe opstelling", "New setup"), boxes: [], psus: [] } : { ...clone(src), id: uid(), name: src.name + tr(" (kopie)", " (copy)") }; n.updatedAt = new Date().toISOString(); S.setups[n.id] = normalizeSetup(n); S.curSetup = n.id; mark("setup-" + n.id); }
       return render();
     }
     if (a === "newsetup") { S.newSetup = { mode: "net", name: "" }; S.netAsk = false; render(); window.scrollTo({ top: 0 }); const i = document.getElementById("nsName"); i && i.focus(); return; }
@@ -2298,7 +2365,7 @@ document.addEventListener("click", e => {
         delete S.setups[id]; mark("setup-" + id); S.report = null;
         const recent = Object.values(S.plans).filter(x => S.setups[x.setupId]).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
         const next = recent ? recent.setupId : Object.keys(S.setups)[0]; if (next) selectSetup(next); else { S.curSetup = null; S.cur = null; }
-        toast(`Opstelling "${name}" verwijderd`);
+        toast(tr(`Opstelling "${name}" verwijderd`, `Deleted setup "${name}"`));
       }
       return render();
     }
@@ -2397,9 +2464,9 @@ document.addEventListener("change", e => {
 });
 app.addEventListener("toggle", e => { if (e.target.id === "settingsBox") S.settingsOpen = e.target.open; if (e.target.id === "bulkBox") S.bulkOpen = e.target.open; }, true);
 app.addEventListener("dragstart", e => { const ch = e.target.closest(".chip"); if (!ch) return; e.dataTransfer.setData("text/plain", ch.dataset.seg); e.dataTransfer.effectAllowed = "move"; });
-app.addEventListener("dragover", e => { const d = e.target.closest(".port[data-box],#pool"); if (!d) return; e.preventDefault(); d.classList.add("drop"); });
-app.addEventListener("dragleave", e => { const d = e.target.closest(".port[data-box],#pool"); if (d) d.classList.remove("drop"); });
-app.addEventListener("drop", e => { const d = e.target.closest(".port[data-box],#pool"); if (!d) return; e.preventDefault(); const seg = e.dataTransfer.getData("text/plain"); if (!seg) return; if (d.id === "pool") moveSeg(seg, null, null); else moveSeg(seg, d.dataset.box, +d.dataset.port); });
+app.addEventListener("dragover", e => { const d = e.target.closest('.port[data-box],#pool,[data-act="ssassign"]'); if (!d) return; e.preventDefault(); d.classList.add("drop"); });
+app.addEventListener("dragleave", e => { const d = e.target.closest('.port[data-box],#pool,[data-act="ssassign"]'); if (d) d.classList.remove("drop"); });
+app.addEventListener("drop", e => { const d = e.target.closest('.port[data-box],#pool,[data-act="ssassign"]'); if (!d) return; e.preventDefault(); const seg = e.dataTransfer.getData("text/plain"); if (!seg) return; if (d.id === "pool") moveSeg(seg, null, null); else moveSeg(seg, d.dataset.box, +d.dataset.port); });
 
 
 /* ================================================================== schema: kasten en kabels */
@@ -2436,7 +2503,7 @@ function sPorts(su, id) {
     for (let k = 1; k <= (b.srOutputs || 0); k++) { const base = (b.pixelPorts || 0) + (k - 1) * (b.rxPortsPerOut || 4); out.push({ kind: "dout", key: k, x: sz.w, y: 56 + (k - .5) * 36, label: `D${k} → ${base + 1}-${base + (b.rxPortsPerOut || 4)}` }); }
   } else {
     out.push({ kind: "din", key: "in", x: 0, y: 60, label: "in" });
-    if (b.smart) out.push({ kind: "chain", key: "chain", x: sz.w, y: 60, label: "doorlus" });
+    if (b.smart) out.push({ kind: "chain", key: "chain", x: sz.w, y: 60, label: tr("doorlus", "chain out") });
     for (let i = 1; i <= b.pixelPorts; i++) out.push({ kind: "px", key: i, x: sz.w, y: 76 + (i - .5) * 22 });
   }
   return out.concat(powerPts(su, b));
@@ -2478,12 +2545,12 @@ function schemaSvg(su, L) {
   const nodeSvg = id => {
     const b = boxById(su, id), ps = b ? null : su.psus.find(x => x.id === id), p = sPos(su, id), sz = sSize(su, id), on = S.sSel && S.sSel.node === id;
     let sub = "", extra = "";
-    if (b && isCtrl(b)) sub = `${b.pixelPorts} ${tr("pixelpoorten", "pixel ports")} · ${b.srOutputs || 0} D-poorten`;
-    if (b && isRx(b)) sub = `${b.smart ? "smart" : "dumb"}${b.parent ? `${b.smart ? " · ID " + b.sid : ""} · ${b.up.after ? "achter " + (boxById(su, b.up.after)?.name || "") : "op D" + b.out}` : " · niet aangesloten"}`;
+    if (b && isCtrl(b)) sub = `${b.pixelPorts} ${tr("pixelpoorten", "pixel ports")} · ${b.srOutputs || 0} ${tr("D-poorten", "D-ports")}`;
+    if (b && isRx(b)) sub = `${b.smart ? "smart" : "dumb"}${b.parent ? `${b.smart ? " · ID " + b.sid : ""} · ${b.up.after ? tr("achter ", "after ") + (boxById(su, b.up.after)?.name || "") : tr("op D", "on D") + b.out}` : tr(" · niet aangesloten", " · disconnected")}`;
     if (ps) { const x = L && L.A.psus.find(y => y.id === ps.id), w = x ? x.w : 0, pct = ps.watt ? w / ps.watt * 100 : 0;
       sub = (ps.box ? `${L ? fmt(w) + " / " : ""}${ps.watt} W · ${ps.volt} V${L ? " · " + fmt(x ? x.a : 0, 1) + " A · " + fmt(pct) + " %" : ""}` : (language === "en" ? `${ps.watt} W · ${ps.volt} V · disconnected` : `${ps.watt} W · ${ps.volt} V · niet aangesloten`));
       extra = `<rect x="10" y="50" width="${sz.w - 20}" height="6" rx="3" fill="var(--soft)"/><rect x="10" y="50" width="${(Math.min(1, pct / 100) * (sz.w - 20)).toFixed(1)}" height="6" rx="3" fill="${wcol(pct)}"/>`; }
-    if (b && isRx(b) && b.smart && b.parent) extra += `<text class="s" x="${sz.w - 10}" y="${sz.h - 12}" text-anchor="end">term. ${nextOf(su, b) ? "uit" : "aan"}</text>`;
+    if (b && isRx(b) && b.smart && b.parent) extra += `<text class="s" x="${sz.w - 10}" y="${sz.h - 12}" text-anchor="end">term. ${nextOf(su, b) ? tr("uit", "off") : tr("aan", "on")}</text>`;
     const name = b ? b.name : ps.name;
     const portsSvg = sPorts(su, id).map(q => {
       let fill = "var(--muted)", r = 6.5, txt = "";
@@ -2493,8 +2560,11 @@ function schemaSvg(su, L) {
         const props = names.length ? (isCtrl(b) ? `<path d="M${q.x - 6},${q.y} H${q.x - 12}" stroke="${fill}" stroke-width="1.5"/><text class="pl" x="${q.x - 15}" y="${q.y + 3.5}" text-anchor="end">${esc(short)}<title>${esc(all)}</title></text>`
           : `<path d="M${q.x + 6},${q.y} H${q.x + 12}" stroke="${fill}" stroke-width="1.5"/><text class="pl" x="${q.x + 15}" y="${q.y + 3.5}">${esc(short)}<title>${esc(all)}</title></text>`) : "";
         const pw = P ? P.wp : 0, wt = n ? ` · <tspan${pw > 80 ? ` fill="${wcol(pw)}"` : ""}>${fmt(P.w, 0)} W · ${fmt(P.a, 1)}/${fmt(b.maxA, 0)} A</tspan>` : "";
-        txt = isCtrl(b) ? `<text class="s" x="${q.x + 11}" y="${q.y + 3.5}">${lab}  ${n ? n + " px" : "leeg"}${wt}</text>` : `<text class="s" x="${q.x - 11}" y="${q.y + 3.5}" text-anchor="end">${esc(lab)}  ${n ? n + " px" : "leeg"}${P && P.poolSize > 1 ? " (pool " + P.poolN + ")" : ""}${wt}</text>`;
-        return `${txt}${props}<g class="sp" transform="translate(${q.x},${q.y})"><circle r="${r}" fill="${fill}"/></g>`; }
+        txt = isCtrl(b) ? `<text class="s" x="${q.x + 11}" y="${q.y + 3.5}">${lab}  ${n ? n + " px" : tr("leeg", "empty")}${wt}</text>` : `<text class="s" x="${q.x - 11}" y="${q.y + 3.5}" text-anchor="end">${esc(lab)}  ${n ? n + " px" : tr("leeg", "empty")}${P && P.poolSize > 1 ? " (pool " + P.poolN + ")" : ""}${wt}</text>`;
+        const editable = S.tab === "schema" && L && L.lp === plan();
+        const target = editable ? ` data-act="ssassign" data-box="${esc(id)}" data-port="${q.key}" role="button" tabindex="0" aria-label="${esc(portName(su, id, q.key))}"` : "";
+        const hit = editable ? `<rect class="schema-port-hit" x="${isCtrl(b) ? -6 : -160}" y="-7" width="166" height="14" fill="transparent"/>` : "";
+        return `${txt}${props}<g class="sp" transform="translate(${q.x},${q.y})"${target}>${hit}<circle r="${r}" fill="${fill}"/></g>`; }
       if (q.kind === "dout" || q.kind === "din" || q.kind === "chain") { fill = "var(--accent)"; txt = `<text class="s" x="${q.kind === "din" ? q.x + 12 : q.x - 15}" y="${q.y + 3.5}"${q.kind === "din" ? "" : ' text-anchor="end"'}>${esc(q.label)}</text>`; }
       if (q.kind === "pin" || q.kind === "pout") { fill = "var(--power)"; if (q.label) txt = `<text class="s" x="${q.x}" y="${q.y - 9}" text-anchor="middle">${esc(q.label)}</text>`; }
       return `${txt}<g class="sp${pend(id, q.kind, q.key) ? " pend" : ""}" transform="translate(${q.x},${q.y})" data-act="sport" data-node="${id}" data-kind="${q.kind}" data-key="${q.key}" tabindex="0" role="button" aria-label="${esc(name)} ${q.label || q.kind}"><circle r="${r}" fill="${fill}"/><circle r="13" fill="transparent" stroke="none"/></g>`;
@@ -2525,29 +2595,41 @@ function schemaSel(su, L) {
   const sel = S.sSel; if (!sel) return `<p class="hint">${tr("Klik op een kast, een aansluitpunt of een kabel.", "Select a device, connector or cable.")}</p>`;
   if (sel.wire) {
     const [k, id] = sel.wire.split(":");
-    const txt = k === "d" ? `Netwerkkabel naar <b>${esc(boxById(su, id)?.name)}</b> (${rxWhere(su, boxById(su, id))}).` : (() => { const ps = su.psus.find(x => x.id === id); return `${ps.volt || su.volt} V ${tr("van", "from")} <b>${esc(ps.name)}</b> ${tr("naar", "to")} ${esc(boxById(su, ps.box)?.name)}, ${psuRange(su, ps)}.`; })();
+    const txt = k === "d" ? `${tr("Netwerkkabel naar", "Network cable to")} <b>${esc(boxById(su, id)?.name)}</b> (${rxWhere(su, boxById(su, id))}).` : (() => { const ps = su.psus.find(x => x.id === id); return `${ps.volt || su.volt} V ${tr("van", "from")} <b>${esc(ps.name)}</b> ${tr("naar", "to")} ${esc(boxById(su, ps.box)?.name)}, ${psuRange(su, ps)}.`; })();
     return `<p>${txt}</p><div class="toolbar"><button class="small" data-act="sunwire" data-wire="${sel.wire}">${tr("Kabel losmaken", "Disconnect cable")}</button></div>`;
   }
   const b = boxById(su, sel.node), ps = b ? null : su.psus.find(x => x.id === sel.node); if (!b && !ps) return "";
   const del = S.confirm === (b ? "box:" : "psu:") + sel.node ? `<span class="hint">${tr("Echt verwijderen?", "Delete this item?")}</span><button class="small" data-act="${b ? "boxdelok" : "psudelok"}" data-id="${sel.node}">${tr("Ja, verwijder", "Yes, delete")}</button><button class="small" data-act="delno">${tr("Nee", "No")}</button>` : `<button class="small" data-act="sdel" data-id="${sel.node}">${tr("Verwijderen", "Delete")}</button>`;
   let info = "";
   if (b) info = `<p><b>${esc(b.name)}</b><br><span class="hint">${(CTRL_TYPES[b.type] || {}).label || esc(b.type)}</span></p><p class="hint">${boxMeta(su, b)}</p>` + (su.psus.filter(x => x.box === b.id).map(x => `<div class="hint">${esc(x.name)}: ${psuRange(su, x)}</div>`).join("") || `<div class="hint">${tr("Geen voeding.", "No power supply.")}</div>`);
-  else { const x = L && L.A.psus.find(y => y.id === ps.id); info = `<p><b>${esc(ps.name)}</b><br><span class="hint">${ps.watt} W = ${fmt(ps.watt / ps.volt, 1)} A bij ${ps.volt} V</span></p><p class="hint">${ps.box ? `Voedt ${esc(boxById(su, ps.box)?.name)}, ${psuRange(su, ps)}${x ? ` · ${fmt(x.w)} W (${fmt(x.pct)} %)` : ""}` : tr("Niet aangesloten.", "Disconnected.")}</p>`; }
+  else { const x = L && L.A.psus.find(y => y.id === ps.id); info = `<p><b>${esc(ps.name)}</b><br><span class="hint">${ps.watt} W = ${fmt(ps.watt / ps.volt, 1)} A ${tr("bij", "at")} ${ps.volt} V</span></p><p class="hint">${ps.box ? `${tr("Voedt", "Powers")} ${esc(boxById(su, ps.box)?.name)}, ${psuRange(su, ps)}${x ? ` · ${fmt(x.w)} W (${fmt(x.pct)} %)` : ""}` : tr("Niet aangesloten.", "Disconnected.")}</p>`; }
   return info + `<div class="toolbar"><button class="small" data-act="gotab" data-tab="setup">${tr("Bewerken op Opstelling", "Edit in Hardware Setup")}</button>${del}</div>`;
+}
+function schemaProps(p) {
+  const names = new Map((S.layout?.props || []).map(prop => [prop.name, prop]));
+  const shown = p.segs.filter(segment => names.has(segment.prop));
+  const item = segment => segment.box ? `<button class="chip${S.sel === segment.id ? " sel" : ""}" type="button" draggable="true" data-act="select" data-seg="${esc(segment.id)}">${esc(segLabel(p, segment))} · ${segment.count} px</button>` : chip(p, segment, false);
+  return `<section class="panel"><header><h2>Props</h2></header><p class="hint">${tr("Sleep een deel naar een pixelpoort, of selecteer een deel en klik op een poort.", "Drag a part to a pixel port, or select a part and click a port.")}</p>
+    <div style="max-height:230px;overflow:auto;display:grid;gap:4px">${shown.map(segment => `<div>${segment.box ? "" : `<span>${esc(segLabel(p, segment))} </span>`}${item(segment)}</div>`).join("")}</div></section>`;
 }
 function renderSchema() {
   const su = S.setups[S.curSetup] || Object.values(S.setups)[0]; if (!su) return `<div class="empty">${tr("Geen opstelling.", "No hardware setup.")}</div>`;
   S.curSetup = su.id; const L = sLoad(su);
-  const issues = setupIssues(su).concat(L ? L.A.psus.filter(x => x.pct > 80).map(x => ({ k: x.pct > 90 ? "bad" : "yel", t: `${x.name}: ${fmt(x.w)} W van ${x.watt} W (${fmt(x.pct)} %).` })) : []);
+  const issues = setupIssues(su).concat(L ? L.A.psus.filter(x => x.pct > 80).map(x => ({ k: x.pct > 90 ? "bad" : "yel", t: `${x.name}: ${fmt(x.w)} W ${tr("van", "of")} ${x.watt} W (${fmt(x.pct)} %).` })) : []);
   return `  <div class="toolbar" style="margin-bottom:10px"><button class="small primary" data-act="stidy">${tr("Netjes neerzetten", "Auto-arrange")}</button><button class="small" data-act="saddctrl">+ Controller</button><button class="small" data-act="saddrx" data-smart="1">+ Smart receiver</button><button class="small" data-act="saddrx" data-smart="0">+ Dumb receiver</button><button class="small" data-act="saddpsu">${tr("+ Voeding", "+ Power supply")}</button><button class="small" data-act="sexport" title="${tr("Het schema met alle props per poort als PNG-afbeelding", "Save the wiring diagram and props per port as a PNG")}">${tr("Opslaan als afbeelding", "Save as image")}</button>
     <span class="slegend" style="margin-left:auto"><span><i style="border-color:var(--accent)"></i>${tr("netwerkkabel (data)", "network cable (data)")}</span><span><i style="border-color:var(--power);border-top-style:dashed"></i>${tr("voedingskabel", "power cable")}</span></span></div>
   <div class="schema"><div class="swrap" id="schemaWrap">${schemaSvg(su, L)}</div>
-    <aside class="sside"><section class="panel"><header><h2>${tr("Geselecteerd", "Selected")}</h2></header>${schemaSel(su, L)}</section>
+    <aside class="sside">${L && L.lp === plan() ? schemaProps(L.lp) : ""}<section class="panel"><header><h2>${tr("Geselecteerd", "Selected")}</h2></header>${schemaSel(su, L)}</section>
       <section class="panel"><header><h2>${tr("Controle", "Check")}</h2></header><div class="issues">${issues.map(i => `<div class="issue ${i.k}">${esc(i.t)}</div>`).join("") || `<div class="issue info">${tr("Alle kabels en voedingen kloppen.", "All cables and power supplies check out.")}</div>`}</div></section>
       <section class="panel"><p class="hint" style="margin:0">${tr("Sleep kasten aan hun kop. Klik op een aansluitpunt en daarna op het andere eind om een kabel te leggen; klik op een kabel om hem los te maken. Een smart receiver achter een andere krijgt het volgende ID: dezelfde poortnummers met een andere letter, en die poorten delen één pixelpool.", "Drag devices by their headers. Select both endpoints to connect a cable. Select a cable to disconnect it. Each smart receiver in a chain gets the next ID. Ports with the same number and different receiver IDs share a data budget.")} ${L ? (language === "en" ? `Pixels and load from assignment ${esc(L.lp.name)}.` : `Pixels en belasting uit de indeling ${esc(L.lp.name)}.`) : tr("Lees een layout in om de belasting te zien.", "Import a layout to see the load.")}</p></section></aside></div>`;
 }
 function schemaClick(t, a, su) {
   const L = () => sLoad(su);
+  if (a === "ssassign") {
+    if (S.sel && L()?.lp === plan()) moveSeg(S.sel, t.dataset.box, Number(t.dataset.port));
+    else { S.sSel = { node: t.dataset.box }; render(); }
+    return true;
+  }
   if (a === "snode") { if (Date.now() - (S._dragEnd || 0) < 250) return true; S.sSel = { node: t.dataset.node }; S.sPend = null; S.confirm = null; render(); return true; }
   if (a === "swire") { S.sSel = { wire: t.dataset.wire }; S.sPend = null; render(); return true; }
   if (a === "spendno") { S.sPend = null; render(); return true; }
@@ -2627,11 +2709,11 @@ function offer(filename, data, clipText) {
     else toast(tr("Exporteren werkt alleen in het artefact op claude.ai, niet in deze voorbeeldweergave.", "Open the artifact on claude.ai to export from it."));
     return;
   }
-  return S.dl.save({ filename, data }).then(() => { toast(filename + " opgeslagen"); if (/\.(xlsx|pdf)$/.test(filename) && !UI.exported) { UI.exported = true; saveUI(); render(); } }, e => { if (e && e.code === "declined") return; toast(e && e.code === "rate_limited" ? tr("Er staat al een download klaar; probeer het zo opnieuw.", "A download is already pending. Try again shortly.") : tr("Downloaden lukte niet (", "Could not download (") + ((e && e.code) || "onbekend") + ")"); });
+  return S.dl.save({ filename, data }).then(() => { toast(filename + tr(" opgeslagen", " saved")); if (/\.(xlsx|pdf)$/.test(filename) && !UI.exported) { UI.exported = true; saveUI(); render(); } }, e => { if (e && e.code === "declined") return; toast(e && e.code === "rate_limited" ? tr("Er staat al een download klaar; probeer het zo opnieuw.", "A download is already pending. Try again shortly.") : tr("Downloaden lukte niet (", "Could not download (") + ((e && e.code) || "onbekend") + ")"); });
 }
 const safeName = s => String(s).replace(/[\\/:*?"<>|]/g, "-");
 document.getElementById("btnSaveFile").onclick = () => {
-  if (S.tab === "setup") { const su = S.setups[S.curSetup]; const d = JSON.stringify({ format: "portpilot", version: 3, kind: "opstelling", savedAt: new Date().toISOString(), setup: su }, null, 1); return offer(`Opstelling - ${safeName(su.name)}.json`, d, d); }
+  if (S.tab === "setup") { const su = S.setups[S.curSetup]; const d = JSON.stringify({ format: "portpilot", version: 3, kind: "opstelling", savedAt: new Date().toISOString(), setup: su }, null, 1); return offer(`${tr("Opstelling", "Setup")} - ${safeName(su.name)}.json`, d, d); }
   if (!S.layout || !plan()) return toast(tr("Lees eerst een layout in.", "Import a layout first."));
   const p = plan(), d = JSON.stringify({ format: "portpilot", version: 3, kind: "indeling", savedAt: new Date().toISOString(), layout: S.layout, setup: setupOf(p), plan: stripPlan(p) }, null, 1);
   offer(`PortPilot - ${safeName(p.name)}.json`, d, d);
@@ -2663,7 +2745,7 @@ function importText(txt) {
     if (o.plan) { const p = normalizePlan({ ...clone(o.plan), id: uid(), setupId: su ? su.id : S.curSetup, name: o.plan.name + (Object.values(S.plans).some(x => x.name === o.plan.name) ? " (geladen)" : "") }); S.plans[p.id] = p; S.cur = p.id; mark("plan-" + p.id); S.tab = "plan"; }
     else if (o.config) { const s2 = setupFromV1(o.config); S.setups[s2.id] = s2; mark("setup-" + s2.id); const p = planFromV1(o.config, s2.id); S.plans[p.id] = p; S.cur = p.id; mark("plan-" + p.id); S.tab = "plan"; }
     else if (su) S.tab = "setup";
-    migrateFixedW(); S.pasteBox = null; render(); toast("Ingeladen");
+    migrateFixedW(); S.pasteBox = null; render(); toast(tr("Ingeladen", "Imported"));
   } catch (err) { toast(err.message && !/JSON/.test(err.message) ? err.message : tr("Dit is geen geldige PortPilot-tekst.", "This is not valid PortPilot text.")); }
 }
 
@@ -2679,7 +2761,7 @@ function rowsForExport(p) {
   return { A, rows, su };
 }
 document.getElementById("btnXlsx").onclick = () => {
-  if (!S.layout || !plan()) return toast("Lees eerst een layout in.");
+  if (!S.layout || !plan()) return toast(tr("Lees eerst een layout in.", "Import a layout first."));
   if (!window.XLSX) return toast(tr("De Excel-module is niet geladen.", "The Excel module has not loaded."));
   const p = plan(), { A, rows, su } = rowsForExport(p), wb = XLSX.utils.book_new(), st = p.settings;
   const lvlTxt = P => !P.poolN ? "" : ({ ok: tr("groen", "green"), warn: tr("oranje", "amber"), bad: tr("rood", "red") }[P.lvl] || "") + (P.why.length ? ": " + P.why.map(w => w.t).join("; ") : "") + (P.inc ? tr(" (vermogen onvolledig)", " (incomplete power calculation)") : P.est ? tr(" (vermogen geschat)", " (estimated power)") : "");
@@ -2706,7 +2788,7 @@ document.getElementById("btnXlsx").onclick = () => {
 
 /* ---------- export: PDF (uitgebreid: samenvatting, voedingen, opstelling, bekabeling, poorten met pixels en vermogen, props) */
 document.getElementById("btnPdf").onclick = async () => {
-  if (!S.layout || !plan()) return toast("Lees eerst een layout in.");
+  if (!S.layout || !plan()) return toast(tr("Lees eerst een layout in.", "Import a layout first."));
   if (!window.jspdf) return toast(tr("De PDF-module is niet geladen.", "The PDF module has not loaded."));
   const p = plan(), st = p.settings, { A, rows, su } = rowsForExport(p);
   const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
@@ -2752,13 +2834,13 @@ document.getElementById("btnPdf").onclick = async () => {
   y = tbl(y, [tr("Pixeltype", "Pixel type"), tr("Spanning", "Voltage"), tr("Stroom per pixel (100 % wit)", "Current per pixel (full white)"), "W per pixel", tr("Standaard", "Default"), "Status", tr("Bron", "Source")], su.pxTypes.map(t => [t.name, `${t.volt} V`, `${t.mA} mA`, typeW(t).toFixed(3), t.id === su.pxDefault ? tr("ja", "yes") : "", t.confirmed ? tr("gecontroleerd", "verified") : typeEst(t) ? tr("schatting", "estimated") : tr("standaardwaarde", "default value"), pixelSource(t.src)]), { columnStyles: { 6: { cellWidth: 95 } } });
   y = need(y, 20);
   y = sub2("Controllers", y);
-  y = tbl(y, ["Controller", "Type", "In xLights", "IP / protocol", tr("Pixelpoorten", "Pixel ports"), tr("D-poorten", "D-ports"), tr("Voedingsingangen", "Power inputs"), tr("Max px/poort 40 / 20 fps", "Max. px/port 40 / 20 fps"), "Max A per poort"], ctrls.map(c => [c.name, (CTRL_TYPES[c.type] || {}).label || c.type, c.xlName || "-", [c.ip, c.protocol].filter(Boolean).join(" / ") || "-", String(c.pixelPorts), c.srOutputs ? `${c.srOutputs} (poort ${(c.pixelPorts || 0) + 1}-${(c.pixelPorts || 0) + c.srOutputs * (c.rxPortsPerOut || 4)})` : "0", c.banks && c.banks.length ? c.banks.map(rng).join(", ") : tr("vrij", "available"), `${c.maxPx40 || "-"} / ${c.maxPx || "-"}`, `${fmt(c.maxA, 1)} A (${fmt(su.volt * c.maxA, 0)} W)`]));
+  y = tbl(y, ["Controller", "Type", "In xLights", "IP / protocol", tr("Pixelpoorten", "Pixel ports"), tr("D-poorten", "D-ports"), tr("Voedingsingangen", "Power inputs"), tr("Max px/poort 40 / 20 fps", "Max. px/port 40 / 20 fps"), tr("Max A per poort", "Max. amps per port")], ctrls.map(c => [c.name, (CTRL_TYPES[c.type] || {}).label || c.type, c.xlName || "-", [c.ip, c.protocol].filter(Boolean).join(" / ") || "-", String(c.pixelPorts), c.srOutputs ? `${c.srOutputs} (${tr("poort", "ports")} ${(c.pixelPorts || 0) + 1}-${(c.pixelPorts || 0) + c.srOutputs * (c.rxPortsPerOut || 4)})` : "0", c.banks && c.banks.length ? c.banks.map(rng).join(", ") : tr("vrij", "available"), `${c.maxPx40 || "-"} / ${c.maxPx || "-"}`, `${fmt(c.maxA, 1)} A (${fmt(su.volt * c.maxA, 0)} W)`]));
   if (rxs.length) { y = need(y, 20); y = sub2("Receivers", y);
     y = tbl(y, ["Receiver", "Type", tr("Soort", "Kind"), tr("Hangt aan", "Connected to"), "ID", tr("Poorten", "Ports"), tr("Terminatie", "Termination"), tr("Voeding", "Power Supply")], rxs.map(r => [r.name, (CTRL_TYPES[r.type] || {}).label || r.type, r.smart ? "smart" : "dumb", rxWhere(su, r), r.parent && r.smart ? r.sid : "-", r.parent ? `${vlabel(su, r.id, 1)}-${vlabel(su, r.id, r.pixelPorts)}` : "-", r.smart && r.parent ? (nextOf(su, r) ? tr("uit", "off") : tr("aan (laatste)", "on (last)")) : "-", su.psus.filter(ps => ps.box === r.id).map(ps => `${ps.name} (${ps.watt} W)`).join(", ") || tr("geen", "none")])); }
   y = need(y, 20); y = sub2(tr("Bekabeling", "Wiring"), y);
   const cab = [];
   for (const c of ctrls) { for (let o = 1; o <= (c.srOutputs || 0); o++) { const first = su.boxes.find(x => isRx(x) && x.up && x.up.ctrl === c.id && x.up.out === o); cab.push([`${c.name} D${o}`, first ? chainOf(su, first).map(r => `${r.name}${r.smart ? " (" + r.sid + ")" : ""}`).join("  ->  ") : tr("vrij", "available")]); }
-    for (const ps of su.psus.filter(x => x.box === c.id)) cab.push([`${c.name} voeding ${rng([ps.from, ps.to])}`, `${ps.name}, ${ps.watt} W`]); }
+    for (const ps of su.psus.filter(x => x.box === c.id)) cab.push([`${c.name} ${tr("voeding", "power supply")} ${rng([ps.from, ps.to])}`, `${ps.name}, ${ps.watt} W`]); }
   for (const r of rxs.filter(r => !r.parent)) cab.push([r.name, tr("hangt nergens aan", "disconnected")]);
   for (const ps of su.psus.filter(x => !x.box)) cab.push([ps.name, tr("nergens op aangesloten", "disconnected")]);
   y = tbl(y, [tr("Aansluiting", "Connection"), tr("Daar zit aan", "Connected to")], cab.length ? cab : [["-", tr("Geen kabels.", "No cables.")]], { columnStyles: { 0: { cellWidth: 70 } } });
@@ -2804,8 +2886,8 @@ document.getElementById("btnPdf").onclick = async () => {
         LB.list.forEach(l => { const by = ly0 + (l.li + 1) * LH - 0.7, cx = l.x + Math.max(l.w, .6) / 2; doc.setDrawColor(...col); doc.setLineWidth(.25); doc.line(cx, segY + segH, cx, by - 2.1); doc.line(cx, by - 2.1, Math.max(cx, l.lx), by - 2.1); doc.text(l.t, l.lx, by); }); }
       // cijfers rechts
       doc.setTextColor(...C.ink); doc.setFont("helvetica", "bold"); doc.setFontSize(8.6);
-      doc.text(P.n ? `${P.n} px${P.poolSize > 1 ? ` (pool ${P.poolN})` : ""}` : "leeg", W - M - 2, y + (P.n ? rowH / 2 - .9 : rowH / 2 + .9), { align: "right" });
-      if (P.n) { doc.setFont("helvetica", "normal"); doc.setFontSize(7.2); doc.setTextColor(...C.grey); doc.text(`${P.w.toFixed(1)} W - ${P.a.toFixed(2)} A - ${portBright(p, b.id, P.port)} %${portGamma(p, b.id, P.port) ? " / G " + fmt(portGamma(p, b.id, P.port), 1) : ""} - ${Math.round(pctW)} % van ${fmt(b.maxA, 1)} A`, W - M - 2, y + rowH / 2 + 2.4, { align: "right" }); }
+      doc.text(P.n ? `${P.n} px${P.poolSize > 1 ? ` (pool ${P.poolN})` : ""}` : tr("leeg", "empty"), W - M - 2, y + (P.n ? rowH / 2 - .9 : rowH / 2 + .9), { align: "right" });
+      if (P.n) { doc.setFont("helvetica", "normal"); doc.setFontSize(7.2); doc.setTextColor(...C.grey); doc.text(`${P.w.toFixed(1)} W - ${P.a.toFixed(2)} A - ${portBright(p, b.id, P.port)} %${portGamma(p, b.id, P.port) ? " / G " + fmt(portGamma(p, b.id, P.port), 1) : ""} - ${Math.round(pctW)} ${tr("% van", "% of")} ${fmt(b.maxA, 1)} A`, W - M - 2, y + rowH / 2 + 2.4, { align: "right" }); }
       y += rowHp;
     }
     doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...C.grey);
@@ -2848,10 +2930,10 @@ window.addEventListener("focus", resync);
 /* ================================================================== opstarten */
 async function boot() {
   render();
-  const timer = setTimeout(() => { if (S.loading) { S.loading = false; S.saveState = tr("Opgeslagen gegevens nog niet bereikbaar", "Saved data is not available yet"); render(); } }, 10000);
+  const timer = setTimeout(() => { if (S.loading) { S.loading = false; S.saveState = () => tr("Opgeslagen gegevens nog niet bereikbaar", "Saved data is not available yet"); render(); } }, 10000);
   await Store.init();
   let data = null;
-  try { data = await Store.load(); } catch (e) { data = Store.readLocal(); Store.mode = "local"; Store.note = tr("Opgeslagen gegevens niet bereikbaar; je werkt in deze browser", "Saved data is unavailable. Changes are kept in this browser."); }
+  try { data = await Store.load(); } catch (e) { data = Store.readLocal(); Store.mode = "local"; Store.note = () => tr("Opgeslagen gegevens niet bereikbaar; je werkt in deze browser", "Saved data is unavailable. Changes are kept in this browser."); }
   data = data || { layout: null, setups: {}, plans: {} };
   const isEmpty = d => !d || (!d.layout && !Object.keys(d.setups || {}).length && !Object.keys(d.plans || {}).length);
   if (Store.mode === "db" && isEmpty(data)) { const loc = Store.readLocal(); if (!isEmpty(loc)) { data = loc; if (data.layout) mark("layout"); Object.keys(data.setups || {}).forEach(k => mark("setup-" + k)); Object.keys(data.plans || {}).forEach(k => mark("plan-" + k)); } }
@@ -2878,7 +2960,7 @@ async function boot() {
   S.cur = Object.values(S.plans).filter(x => S.setups[x.setupId]).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0]?.id || null;
   if (plan()) S.curSetup = plan().setupId; else if (Object.keys(S.setups).length) selectSetup(Object.keys(S.setups)[0]);
   S.loading = false; clearTimeout(timer);
-  S.saveState = Store.mode === "db" ? tr("Privé opgeslagen op claude.ai", "Saved privately on claude.ai") : Store.note;
+  S.saveState = Store.mode === "db" ? () => tr("Privé opgeslagen op claude.ai", "Saved privately on claude.ai") : Store.note;
   if (Store.mode !== "db") Store.writeLocal();
   render();
 }

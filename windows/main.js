@@ -140,7 +140,7 @@ async function checkUpdate() {
   if (isDevelopmentPreview) return { available: false };
   const r = await net.fetch(UPDATE_API, { headers: { "Accept": "application/vnd.github+json", "User-Agent": "PortPilot/" + VERSION } });
   if (r.status === 404) return { available: false, none: true };
-  if (!r.ok) throw new Error("GitHub antwoordde met " + r.status);
+  if (!r.ok) throw new Error(nativeText(`GitHub antwoordde met HTTP ${r.status}.`, `GitHub returned HTTP ${r.status}.`));
   const j = await r.json(), tag = String(j.tag_name || "");
   const version = tag.replace(/^v/i, "");
   const asset = (j.assets || []).find(a => isMac
