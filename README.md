@@ -1,6 +1,6 @@
 # <img src="windows/build/icon.png" width="48" height="48" alt=""> PortPilot
 
-**Plan the wiring for your xLights show.** Assign props to controller and receiver ports, check pixel counts and power loads, and export a plan you can use while wiring.
+**Plan the wiring for your xLights show.** Place props and hardware on a photo of your display, assign pixel ports, check power loads, and export a plan you can use while wiring.
 
 **[Download for Windows][download]** · [Quick start](docs/quick-start.md) · [Examples](docs/examples.md) · [FAQ](docs/faq.md) · [Report a bug][bugs]
 
@@ -19,9 +19,19 @@
 
 PortPilot reads your show files as input. Your planning work stays in PortPilot.
 
+## Site Plan in PortPilot 2.0
+
+Use **Site Plan** to place controller and receiver enclosures, props, and external power supplies on a photo or sketch. Open an enclosure on the map to inspect its controller and supplies. Draw data and power routes and enter measured cable lengths or estimate them from the canvas width.
+
+![Site Plan over a house photo with the main controller enclosure open](docs/site-plan.png)
+
+*Example layout. [House photo from Pexels](https://www.pexels.com/photo/american-suburban-family-house-4469133/).*
+
+Set gamma per pixel port under **Port Assignment** when your brightness setting is applied before gamma. PortPilot uses that setting in its current and power estimates and includes it in Excel and PDF exports.
+
 ## Interactive wiring diagram
 
-Follow data and power cables from controllers to smart receivers, power supplies and the props on each port. The Node-RED-style view makes it easy to trace a receiver chain and spot load warnings before heading outside.
+Follow data and power cables from controllers to smart receivers, power supplies and the props on each port. Drag a prop directly to a pixel port, or select the prop and then the port.
 
 ![PortPilot wiring diagram with two controllers, three smart receivers, power supplies and assigned props](docs/wiring-diagram.png)
 
@@ -51,7 +61,7 @@ Choose **English** or **Nederlands** and set the appearance under **Settings →
 
 ## Project information
 
-[Changelog](CHANGELOG.md) · [Build guide (Dutch)](LEESMIJ.md) · [GPL-3.0 license](LICENSE)
+[v2 source code](https://github.com/bozzel/PortPilot/tree/v2) · [v2 changelog](https://github.com/bozzel/PortPilot/blob/v2/CHANGELOG.md) · [v2 build guide (Dutch)](https://github.com/bozzel/PortPilot/blob/v2/LEESMIJ.md) · [GPL-3.0 license](LICENSE)
 
 [download]: https://github.com/bozzel/PortPilot/releases/latest
 [issues]: https://github.com/bozzel/PortPilot/issues

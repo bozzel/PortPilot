@@ -16,7 +16,15 @@ PortPilot checks your personal pixel thresholds, the controller data limit at th
 
 ### Why does the wattage show an estimate?
 
-PortPilot uses the pixel profile and port brightness to estimate load. Use the datasheet for your exact pixels or device, and review any profile that is marked as unverified.
+PortPilot uses the pixel profile and port brightness to estimate load. Optional per-port gamma applies a brightness-before-gamma model. Check how your controller applies those settings and compare the estimate with your hardware specification or measurements. Fixed-wattage props use their existing brightness calculation.
+
+### Can PortPilot import my smart receiver assignments?
+
+PortPilot can match supported Falcon F16V4/V5 receiver ports against the receiver chains you have configured. Review any unmatched ports in the imported assignment and check the receiver chain under **Hardware Setup**.
+
+### Does adding a power-injection cable change the estimated load?
+
+Site Plan shows the route from the supply or enclosure to the prop. The current split across injection feeds is still unknown in PortPilot 2.0.
 
 ### Does it check for updates on startup?
 
