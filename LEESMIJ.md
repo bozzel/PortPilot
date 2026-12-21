@@ -1,6 +1,6 @@
 # PortPilot – broncode
 
-Versie 1.0.4 (Windows-app) / versie 28 (claude.ai), 18 november 2026.
+Versie 2.0.0 (Windows-app), 21 december 2026.
 Met deze map kun je PortPilot altijd zelf aanpassen en opnieuw bouwen, ook zonder Claude.
 
 ## Wat zit waar
