@@ -17,3 +17,7 @@ Add the controller and receivers under **Hardware Setup**. Connect the first rec
 ## Account for a floodlight
 
 Open the prop under **Pixel Types**, choose **Fixed power**, and enter the wattage from the device label or datasheet. Review the power supply load after making the change. Confirm any suggested wattage before using it in your plan.
+
+## Plan a route across the front garden
+
+In **Site Plan**, upload a photo, place the controller enclosure by the house and place the receiver enclosure near the props it serves. Select a connection and click the map to add waypoints along the intended route. Enter a measured length if you already know it. Click an enclosure to see the equipment and estimated load inside.

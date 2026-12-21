@@ -4,7 +4,7 @@ Changes to PortPilot by version. The local release script uses the matching entr
 
 For each release, add a heading in the format `## x.y.z - YYYY-MM-DD`, followed by the changes.
 
-## Unreleased
+## 2.0.0 - 2026-12-21
 
 ### Added
 
